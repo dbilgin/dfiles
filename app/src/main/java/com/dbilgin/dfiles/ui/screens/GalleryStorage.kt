@@ -42,17 +42,14 @@ internal fun GallerySourcesCard(model: FileViewModel) {
             picking = null
         }
     }
-    Card(Modifier.fillMaxWidth()) {
-        Text("Include in Gallery", Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary)
-        Text("All storage shows your chosen folders. Turning a source off clears cached media and keeps your folder choice.",
-            Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium)
+    SettingsSection("Include in Gallery") {
         sources.forEach { source ->
             val enabled = source.included && source.folder != null
             ListItem(
                 headlineContent = { Text(source.title) },
-                supportingContent = { Text(source.folder?.let { folderLabel(source.root, it, model) }
-                    ?: "Choose folder", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = source.folder?.let { folder ->
+                    { Text(folderLabel(source.root, folder, model), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                },
                 leadingContent = { Icon(Icons.Default.Folder, null) },
                 trailingContent = {
                     Switch(enabled, { on ->
@@ -64,7 +61,6 @@ internal fun GallerySourcesCard(model: FileViewModel) {
             )
         }
     }
-    Spacer(Modifier.height(16.dp))
 }
 
 @Composable

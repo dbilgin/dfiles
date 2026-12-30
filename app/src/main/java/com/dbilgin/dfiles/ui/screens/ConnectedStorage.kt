@@ -108,42 +108,58 @@ internal fun ConnectedStorage(model: FileViewModel, connect: (StorageApp?) -> Un
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf<ConnectedFolder?>(null) }
     val context = LocalContext.current
-    Text(if (manage || folders.isNotEmpty()) "Connected storage" else "Storage apps", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-    if (manage) Text("Choose an app and allow access to a folder. If Android opens somewhere else, select the app from the picker menu.",
-        Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)
-    folders.forEach { folder ->
-        val app = apps.find { folder.uri.authority in it.authorities }
-        ListItem(
-            headlineContent = { Text(app?.label ?: folder.name.ifBlank { folder.provider }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = {
-                val detail = if (app == null) folder.provider else folder.name.ifBlank { "Connected" }
-                Text(detail + if (folder.writable) "" else " · Read only", maxLines = 2, overflow = TextOverflow.Ellipsis)
-            },
-            leadingContent = { StorageIcon(app) },
-            trailingContent = {
-                if (manage) IconButton(onClick = { removing = folder }) {
-                    Icon(Icons.Default.LinkOff, "Disconnect ${folder.title}")
-                }
-            },
-            modifier = Modifier.clickable { open(folder) }
-        )
+    val connected: @Composable () -> Unit = {
+        folders.forEach { folder ->
+            val app = apps.find { folder.uri.authority in it.authorities }
+            ListItem(
+                headlineContent = { Text(app?.label ?: folder.name.ifBlank { folder.provider }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = {
+                    val detail = if (app == null) folder.provider else folder.name.ifBlank { "Connected" }
+                    Text(detail + if (folder.writable) "" else " · Read only", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                },
+                leadingContent = { StorageIcon(app) },
+                trailingContent = {
+                    if (manage) IconButton(onClick = { removing = folder }) {
+                        Icon(Icons.Default.LinkOff, "Disconnect ${folder.title}")
+                    }
+                },
+                modifier = Modifier.clickable { open(folder) }
+            )
+        }
     }
-    if (available.isNotEmpty() && (manage || folders.isNotEmpty())) {
-        Text("Available apps", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    val appsList: @Composable () -> Unit = {
+        available.forEach { app ->
+            ListItem(
+                headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = if (manage) null else ({ Text("Choose a folder") }),
+                leadingContent = { StorageIcon(app) },
+                trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                modifier = Modifier.clickable { connect(app) }
+            )
+        }
+    }
+    val addFolder: @Composable () -> Unit = {
+        ListItem(headlineContent = { Text("Add folder") },
+            leadingContent = { Icon(Icons.Default.Add, null) }, modifier = Modifier.clickable { connect(null) })
+    }
+    if (manage) {
+        SettingsSection("Connected storage") {
+            connected()
+            addFolder()
+        }
+        if (available.isNotEmpty()) SettingsSection("Available apps") { appsList() }
+    } else {
+        Text(if (folders.isNotEmpty()) "Connected storage" else "Storage apps",
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        connected()
+        if (available.isNotEmpty() && folders.isNotEmpty()) {
+            Text("Available apps", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        }
+        appsList()
+        addFolder()
     }
-    available.forEach { app ->
-        ListItem(
-            headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text("Choose a folder") },
-            leadingContent = { StorageIcon(app) },
-            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-            modifier = Modifier.clickable { connect(app) }
-        )
-    }
-    ListItem(headlineContent = { Text("Add folder") },
-        leadingContent = { Icon(Icons.Default.Add, null) }, modifier = Modifier.clickable { connect(null) })
 
     removing?.let { folder ->
         AlertDialog(onDismissRequest = { removing = null }, title = { Text("Disconnect ${folder.title}?") },

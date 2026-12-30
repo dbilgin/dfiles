@@ -32,7 +32,7 @@ internal fun ServerList(model: FileViewModel, settings: Boolean, onSelect: (Serv
     var removing by remember { mutableStateOf<Server?>(null) }
     val scope = rememberCoroutineScope()
     var failure by remember { mutableStateOf<String?>(null) }
-    Text("Remote storage", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    if (!settings) Text("Remote storage", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     if (model.remote.store.unreadable) {
         Text("Could not unlock saved servers on this device.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
