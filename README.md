@@ -1,36 +1,40 @@
-# dfiles - Android File Manager & Gallery
+# dfiles
 
-A local file manager and gallery with optional SFTP and Android document provider storage for Android built with Kotlin and Jetpack Compose.
+dfiles is an Android file manager and gallery for local storage, SFTP servers and
+folders shared by Android apps such as Nextcloud and Google Drive.
 
-## Features
+[Download the latest signed APK](https://github.com/dbilgin/dfiles/releases/latest/download/app-release.apk) · [Release notes](https://github.com/dbilgin/dfiles/releases/latest)
 
-- **File Management**: Browse, copy, cut, paste, rename, delete, and share files and folders
-- **Open with**: Tap a document for suggested apps, or long-press any file and choose **Open with**. Search by app name or package to try other installed apps. The selected app must support opening the file.
-- **Batch Operations**: Multi-select files for bulk operations (delete, share, move)
-- **Gallery**: Categorized view of images and videos grouped by folder with expandable sections
-- **Media Viewing**:
-  - Full-screen image viewer with swipe navigation and zoom
-  - In-app video player with swipe between videos
-  - Video thumbnail support
-- **APK Installation**: Direct APK installation support
-- **Deep Links**: Open files and folders from other apps
-- **SFTP**: Connect to multiple servers with a password or SSH private key. Local browsing and Gallery work offline.
+Requires Android 8.0 (API 26) or later. Grant storage access when prompted. On Android 11
+and later, local file management requires **All files access**.
 
-<img width="300" alt="Screenshot_20260128_172244" src="https://github.com/user-attachments/assets/476d7473-f91f-4921-bf52-552ef61ba745" />
+<img width="300" alt="dfiles on Android" src="https://github.com/user-attachments/assets/476d7473-f91f-4921-bf52-552ef61ba745" />
 
-## Tech Stack
+## Files
 
-- **Kotlin** - Primary language
-- **Jetpack Compose** - Modern UI framework
-- **Material 3** - Material Design components
-- **MVVM Architecture** - ViewModel pattern with Repository
-- **Coil** - Image loading and video thumbnails
-- **Navigation Component** - Compose Navigation for routing
+A fresh launch opens **Files** on **Internal Storage**. Tap the storage icon to switch
+locations. Long-press an item to select it and show quick actions. Tap other items to add
+them to the selection, or choose **More** for the full menu. You can copy, move, rename,
+delete and share files, open APKs for installation, and open files shared by other apps.
 
-## Requirements
+Tap a document to see suggested apps. Pick an app and choose **Just once** or **Always**.
+Use **Open with** to search the full list by app name or package. Manage saved file-type
+choices under **Settings → Default apps**. These choices apply inside dfiles.
 
-- Android 8.0 (API 26) or higher
-- Storage permissions (MANAGE_EXTERNAL_STORAGE for Android 11+)
+## Viewing photos
+
+Open a photo in the built-in viewer from Files or Gallery. The same gestures work for
+local photos and photos opened from connected folders or SFTP.
+
+| Gesture | Result |
+| --- | --- |
+| Pinch with two fingers | Zoom from the fitted size up to 5× around the point between your fingers. |
+| Double-tap | Zoom to 2.5× at the tapped point, or return to the fitted size if already zoomed in. |
+| Drag while zoomed in | Pan within the edges of the photo. |
+| Swipe left or right at the fitted size | Move between photos when viewing a collection. |
+| Tap once | Hide or show the controls. |
+
+You can start a pinch at the fitted size or continue zooming after a double-tap.
 
 ## Connecting a folder from Nextcloud or another Android app
 
@@ -61,7 +65,7 @@ on a disposable emulator with both debug APKs installed, then run
 adb shell am instrument -w -e treeFixture true -e class com.dbilgin.dfiles.ConnectedStorageTest com.dbilgin.dfiles.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-## Connected Gallery
+## Gallery
 
 Tap **Choose folder** or the storage icon beside **Images** and **Videos**. Select internal
 storage, an authorized Android folder (such as Nextcloud), or a saved SFTP server. Tap a
@@ -69,9 +73,9 @@ folder to browse deeper, use its check mark to select it directly, or tap **Use 
 Internal Storage shows the chosen folder and its subalbums from Android's media index.
 Connected storage shows only the chosen folder's direct children. Hidden files are skipped.
 
-Normal launches open Files. Gallery remembers a separate folder per location across restarts.
-Tap a location to reopen its saved folder or use the folder icon to change it.
-Gallery starts on internal storage.
+Gallery starts on **Internal Storage** and remembers a separate folder per location
+across restarts. Tap a location to reopen its saved folder or use the folder icon to change it.
+
 **All storage** combines your chosen phone folder with the folders enabled under
 **Settings → Include in Gallery**. Turning a source off clears cached media and keeps the
 folder choice. Disconnecting the source removes its choice.
@@ -96,7 +100,9 @@ opens a temporary local copy. Sharing and opening in another app also use tempor
 ## Using SFTP
 
 Open **Settings → Remote storage → Add SFTP server** or tap **Select storage** in Files.
-Enter a host, port (usually 22), username and password or choose a private key.
+Enter only the hostname or IP address in **Host**, for example `files.example.com`.
+Enter the SSH port separately in **Port**. The default is `22`. If your SFTPGo server
+listens on `2022`, enter `2022` here. Use your SFTP username and password or choose a private key.
 Set an absolute initial folder, such as `/` or `/home/alex`. This folder becomes Home for that profile.
 Use **Test** or **Save** and compare the SHA-256 host key fingerprint with the server administrator's record
 before trusting it. A changed key blocks the connection. Verify the change independently before removing
@@ -109,7 +115,9 @@ challenge stops the login. Try again with a fresh code.
 
 dfiles reuses a verified SSH session while browsing and transferring files. A new login may
 be required after five minutes of inactivity, a dropped connection or an app restart.
-**Remember credentials** does not skip two-factor authentication.
+When the server requires two-factor authentication, each new SSH connection needs a
+fresh code, even with **Remember credentials** enabled. Web login timeouts apply only
+to the browser session.
 
 Profiles are encrypted using Android Keystore and excluded from backups. **Remember credentials**
 also saves the password or imported private key and passphrase in that encrypted file.
@@ -120,8 +128,10 @@ Use **Select storage** to switch between local and remote folders. To transfer f
 long-press, choose **More → Copy** or **Cut**, switch to the destination and choose **More options → Paste**.
 Transfers run while the app process is active. Existing names are skipped with an error.
 Retry restarts the unfinished item. Cancellation or a network interruption can leave a partial
-batch or a hidden staging file on a disconnected server. Opening and sharing download a temporary
-copy into the private app cache. Video playback starts after download. Cache folders older than
+batch or a hidden staging file on a disconnected server.
+
+Opening a remote file from Files or sharing it with another app downloads a temporary
+copy into the private app cache. Gallery can stream SFTP videos. Cache folders older than
 one day are cleaned up on startup. External edits to a cached file do not sync back.
 Remote search covers the current folder. The Android attachment picker uses local storage.
 Symbolic links and special files are omitted from SFTP listings.
@@ -136,20 +146,32 @@ The seven integration tests use this fixture to cover password and private-key l
 two-factor flows, session reuse, expiry, cancellation, incorrect codes, Gallery paging, caching and video range reads. The separate optional SftpHandshakeTest accepts
 instrumentation arguments `sftpHost`, `sftpPort` and `fingerprint` to verify host identity before authentication.
 
-## Building
+## Building and testing
 
-1. Clone the repository:
+dfiles uses Kotlin, Jetpack Compose, Material 3, Navigation Compose and Coil.
+The release workflow uses JDK 21, Gradle 8.5 and Android SDK Platform 36.
+Set `ANDROID_HOME` to your SDK directory and put Gradle 8.5 on your `PATH`.
 
 ```bash
 git clone https://github.com/dbilgin/dfiles.git
 cd dfiles
+gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
-2. Open in Android Studio or build from command line:
+The debug app and test APKs are under `app/build/outputs/apk/`. To run the photo gesture
+and Gallery display tests on a disposable emulator, set the emulator serial and run
 
 ```bash
-./gradlew assembleDebug
+export ANDROID_SERIAL=emulator-5554
+adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w \
+  -e class com.dbilgin.dfiles.PhotoZoomTest,com.dbilgin.dfiles.GalleryDisplayTest \
+  com.dbilgin.dfiles.test/androidx.test.runner.AndroidJUnitRunner
 ```
+
+The gesture tests measure the rendered image after pinch, double-tap and pan sequences.
+They also verify that swiping moves to the next photo after zooming back out.
 
 ## Publishing an APK
 
@@ -176,8 +198,6 @@ notes are preserved. If upload fails after cleanup, rerun the failed release
 job to restore the download. Reruns of older releases skip publication.
 
 ## Permissions
-
-The app requires storage access to function as a file manager:
 
 - **INTERNET** - Connect to user-configured SFTP servers
 - **MANAGE_EXTERNAL_STORAGE** (Android 11+) - Full file system access

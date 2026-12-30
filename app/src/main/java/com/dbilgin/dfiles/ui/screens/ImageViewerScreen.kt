@@ -5,7 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -16,12 +20,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.dbilgin.dfiles.data.model.FileItem
@@ -172,22 +180,38 @@ fun ImageViewerScreen(
     }
 }
 
+private data class PhotoTransform(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
+    // All coordinates are in the stationary viewport. Keep the point between the
+    // fingers fixed, then clamp against the fitted photo, excluding letterboxing.
+    fun applyGesture(
+        viewport: IntSize,
+        aspect: Float,
+        focus: Offset,
+        pan: Offset,
+        zoom: Float
+    ): PhotoTransform {
+        val next = (scale * zoom).coerceIn(1f, 5f)
+        if (next == 1f) return PhotoTransform()
+        val width = viewport.width.toFloat()
+        val height = viewport.height.toFloat()
+        val pivot = focus - Offset(width / 2f, height / 2f)
+        val moved = pivot + (offset - pivot) * (next / scale) + pan
+        val maxX = ((minOf(width, height * aspect) * next - width) / 2f).coerceAtLeast(0f)
+        val maxY = ((minOf(height, width / aspect) * next - height) / 2f).coerceAtLeast(0f)
+        return PhotoTransform(next, Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY)))
+    }
+}
+
 @Composable
 internal fun ZoomableImage(
     imagePath: String,
     externalUri: Uri?,
     onTap: () -> Unit
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    
-    // Reset zoom when image changes
-    LaunchedEffect(imagePath) {
-        scale = 1f
-        offset = Offset.Zero
-    }
-
-    var failed by remember(imagePath) { mutableStateOf(false) }
+    var transform by remember(imagePath, externalUri) { mutableStateOf(PhotoTransform()) }
+    var aspect by remember(imagePath, externalUri) { mutableFloatStateOf(0f) }
+    val tap by rememberUpdatedState(onTap)
+    var failed by remember(imagePath, externalUri) { mutableStateOf(false) }
     if (failed) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -198,49 +222,66 @@ internal fun ZoomableImage(
         return
     }
 
-    AsyncImage(
-        model = externalUri ?: File(imagePath),
-        onError = { failed = true },
-        contentDescription = null,
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer(
-                scaleX = scale,
-                scaleY = scale,
-                translationX = offset.x,
-                translationY = offset.y
-            )
-            .pointerInput(scale) {
-                // Only allow zoom/pan when zoomed in, otherwise let pager handle swipes
-                if (scale > 1f) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(1f, 5f)
-                        if (scale > 1f) {
-                            offset = Offset(
-                                x = offset.x + pan.x,
-                                y = offset.y + pan.y
-                            )
-                        } else {
-                            offset = Offset.Zero
+    Box(
+        Modifier.fillMaxSize().clipToBounds()
+            .onSizeChanged { transform = PhotoTransform() }
+            .pointerInput(imagePath, externalUri) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var transforming = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val fingers = event.changes.filter { it.pressed }
+                        // A single drag at fit belongs to the pager. Once a pinch
+                        // starts, keep it through finger lifts, even back at 1x.
+                        if (!transforming && aspect > 0f) {
+                            transforming = fingers.size >= 2 || (transform.scale > 1f &&
+                                fingers.size == 1 &&
+                                (fingers.first().position - down.position).getDistance() > viewConfiguration.touchSlop)
                         }
-                    }
+                        if (transforming) {
+                            if (fingers.any { it.previousPressed }) {
+                                transform = transform.applyGesture(
+                                    size, aspect, event.calculateCentroid(useCurrent = false),
+                                    event.calculatePan(), event.calculateZoom()
+                                )
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (fingers.isNotEmpty())
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(imagePath, externalUri) {
                 detectTapGestures(
-                    onTap = { onTap() },
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.5f
+                    onTap = { tap() },
+                    onDoubleTap = { point ->
+                        if (aspect > 0f) {
+                            transform = if (transform.scale > 1f) PhotoTransform()
+                            else transform.applyGesture(size, aspect, point, Offset.Zero, 2.5f)
                         }
                     }
                 )
+            }
+    ) {
+        AsyncImage(
+            model = externalUri ?: File(imagePath),
+            onSuccess = { state ->
+                val drawable = state.result.drawable
+                if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                    aspect = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
+                }
             },
-        contentScale = ContentScale.Fit
-    )
+            onError = { failed = true },
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = transform.scale
+                scaleY = transform.scale
+                translationX = transform.offset.x
+                translationY = transform.offset.y
+            },
+            contentScale = ContentScale.Fit
+        )
+    }
 }
 
 private fun formatFileSize(size: Long): String = when {
