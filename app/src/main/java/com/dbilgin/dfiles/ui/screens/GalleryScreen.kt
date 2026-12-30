@@ -37,6 +37,7 @@ import java.io.File
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryScreen(
+    bottomBar: @Composable () -> Unit,
     viewModel: FileViewModel,
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
@@ -106,49 +107,46 @@ fun GalleryScreen(
             }
         }
 
-        // Selection mode header
-        if (galleryState.isSelectionMode) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { viewModel.clearGallerySelection() }) {
+        if (allowImages && allowVideos) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // Share the existing tab row with the count instead of inserting a new header.
+                if (galleryState.isSelectionMode) {
+                    IconButton(onClick = viewModel::clearGallerySelection) {
                         Icon(Icons.Filled.Close, "Clear selection")
                     }
                     Text(
                         "${galleryState.selectedItems.size} selected",
-                        style = MaterialTheme.typography.titleMedium
+                        modifier = Modifier.padding(end = 12.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1
+                    )
+                }
+                TabRow(
+                    selectedTabIndex = galleryState.selectedTab,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Tab(
+                        selected = galleryState.selectedTab == 0,
+                        onClick = { viewModel.setGalleryTab(0) },
+                        text = {
+                            val label = if (galleryState.isSelectionMode) "Images"
+                                else "Images (${images.sumOf { it.items.size }})"
+                            Text(label, maxLines = 1)
+                        },
+                        icon = { Icon(Icons.Filled.Image, null) }
+                    )
+                    Tab(
+                        selected = galleryState.selectedTab == 1,
+                        onClick = { viewModel.setGalleryTab(1) },
+                        text = {
+                            val label = if (galleryState.isSelectionMode) "Videos"
+                                else "Videos (${videos.sumOf { it.items.size }})"
+                            Text(label, maxLines = 1)
+                        },
+                        icon = { Icon(Icons.Filled.VideoLibrary, null) }
                     )
                 }
             }
-        }
-
-        // Tabs
-        if (allowImages && allowVideos) TabRow(selectedTabIndex = galleryState.selectedTab) {
-            Tab(
-                selected = galleryState.selectedTab == 0,
-                onClick = { viewModel.setGalleryTab(0) },
-                text = { 
-                    val count = images.sumOf { it.items.size }
-                    Text("Images ($count)") 
-                },
-                icon = { Icon(Icons.Filled.Image, null) }
-            )
-            Tab(
-                selected = galleryState.selectedTab == 1,
-                onClick = { viewModel.setGalleryTab(1) },
-                text = { 
-                    val count = videos.sumOf { it.items.size }
-                    Text("Videos ($count)") 
-                },
-                icon = { Icon(Icons.Filled.VideoLibrary, null) }
-            )
         }
 
         // Content
@@ -208,6 +206,8 @@ fun GalleryScreen(
                 },
                 onDelete = viewModel::deleteSelectedGalleryItems
             )
+        } else {
+            bottomBar()
         }
     }
 }

@@ -132,11 +132,11 @@ private fun QuickActionBar(
 private fun RowScope.QuickAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
         modifier = Modifier.weight(1f).clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 64.dp).padding(vertical = 8.dp),
+            .height(64.dp).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(icon, contentDescription = null)
-        Text(label, style = MaterialTheme.typography.labelMedium)
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }

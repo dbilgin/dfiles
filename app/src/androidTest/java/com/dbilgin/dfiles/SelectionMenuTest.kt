@@ -1,14 +1,16 @@
 package com.dbilgin.dfiles
 
 import android.app.Application
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.platform.app.InstrumentationRegistry
-import com.dbilgin.dfiles.ui.screens.EmbeddedFileList
+import com.dbilgin.dfiles.ui.screens.MainScreen
 import com.dbilgin.dfiles.ui.theme.DfilesTheme
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -30,8 +32,9 @@ class SelectionMenuTest {
             DfilesTheme {
                 model = viewModel()
                 androidx.compose.runtime.LaunchedEffect(model) { model.loadFiles(directory.path) }
-                EmbeddedFileList(
+                if (model.fileListState.collectAsState().value.currentPath.isNotEmpty()) MainScreen(
                     viewModel = model,
+                    onTabSelected = {},
                     onNavigateToFolder = {},
                     onOpenImage = { _, _ -> },
                     onOpenVideo = { _, _ -> }
@@ -61,6 +64,49 @@ class SelectionMenuTest {
         compose.onNodeWithText("Select").assertDoesNotExist()
     }
 
+    private fun assertStableSelection() {
+        val first = compose.onNodeWithText("alpha.txt", useUnmergedTree = true)
+        val second = compose.onNodeWithText("beta.txt", useUnmergedTree = true)
+        val path = compose.onNodeWithContentDescription("Toggle view")
+        fun positions() = listOf(first, second, path).map { it.fetchSemanticsNode().boundsInRoot }
+
+        val before = positions()
+        first.performTouchInput { longClick() }
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals(before, positions())
+        compose.onNodeWithText("beta.txt").performClick()
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        assertEquals(before, positions())
+        compose.onNodeWithContentDescription("Clear selection").performClick()
+        assertEquals(before, positions())
+    }
+
+    @Test fun selectionKeepsPathAndItemsInPlaceInBothViews() {
+        compose.onNodeWithContentDescription("Clear selection").performClick()
+        assertStableSelection()
+        compose.onNodeWithContentDescription("Toggle view").performClick()
+        try {
+            assertStableSelection()
+        } finally {
+            compose.onNodeWithContentDescription("Toggle view").performClick()
+        }
+    }
+
+    @Test fun selectionKeepsSearchAndItsResultsInPlace() {
+        compose.onNodeWithContentDescription("Clear selection").performClick()
+        compose.onNodeWithContentDescription("Search").performClick()
+        val search = compose.onNodeWithContentDescription("Close search")
+        val item = compose.onNodeWithText("alpha.txt", useUnmergedTree = true)
+        val before = item.fetchSemanticsNode().boundsInRoot
+        item.performTouchInput { longClick() }
+        search.assertIsDisplayed()
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals(before, item.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithContentDescription("Clear selection").performClick()
+        search.assertIsEnabled()
+        assertEquals(before, item.fetchSemanticsNode().boundsInRoot)
+    }
+
     @Test fun incomingFileReplacesSelectionAndScrollsToExactMatch() {
         repeat(60) { File(directory, "middle-$it.txt").createNewFile() }
         val target = File(directory, "zulu.pdf").apply { createNewFile() }
@@ -68,6 +114,12 @@ class SelectionMenuTest {
         compose.waitUntil(5000) { model.selectionState.value.selectedFiles == setOf(target.path) }
         compose.onNodeWithText(target.name).assertIsDisplayed().assertIsSelected()
         compose.onNodeWithText("Open").assertIsDisplayed()
+        val lastRow = compose.onNodeWithText(target.name, useUnmergedTree = true)
+        val before = lastRow.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("Clear selection").performClick()
+        assertEquals(before, lastRow.fetchSemanticsNode().boundsInRoot)
+        lastRow.performTouchInput { longClick() }
+        assertEquals(before, lastRow.fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle { model.loadFiles(directory.path) }
         compose.waitUntil(5000) { !model.fileListState.value.isLoading }
         compose.onNodeWithText("1 selected").assertDoesNotExist()

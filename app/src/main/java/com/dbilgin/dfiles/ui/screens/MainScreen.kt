@@ -28,11 +28,6 @@ fun MainScreen(
 ) {
     // Use initialTab as key to ensure tab resets when route changes
     var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
-    val selecting = when (selectedTab) {
-        MainTab.FILES -> viewModel.selectionState.collectAsState().value.isSelectionMode
-        MainTab.GALLERY -> viewModel.galleryState.collectAsState().value.isSelectionMode
-        MainTab.SETTINGS -> false
-    }
     val storageVolumes by viewModel.storageVolumes.collectAsState()
     
     val fileListState by viewModel.fileListState.collectAsState()
@@ -48,9 +43,11 @@ fun MainScreen(
         }
     }
 
-    Scaffold(
-        bottomBar = {
-            if (!selecting && (picker == null || picker.types.images || picker.types.videos)) NavigationBar {
+    // Each tab swaps navigation and actions in the same slot. A separate Scaffold
+    // inset update would briefly grow the list and shift the last visible rows.
+    val navigation: @Composable () -> Unit = {
+        if (picker == null || picker.types.images || picker.types.videos) {
+            NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
                 NavigationBarItem(
                     icon = { Icon(Icons.Filled.Folder, contentDescription = "Files") },
                     label = { Text("Files") },
@@ -71,49 +68,32 @@ fun MainScreen(
                 )
             }
         }
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = paddingValues.calculateBottomPadding())
-        ) {
-            when (selectedTab) {
-                MainTab.FILES -> {
-                    // Files tab - TopAppBar handles status bar insets automatically
-                    FilesTabContent(
-                        viewModel = viewModel,
-                        storageVolumes = storageVolumes,
-                        onNavigateToFolder = onNavigateToFolder,
-                        onOpenImage = onOpenImage,
-                        onOpenVideo = onOpenVideo,
-                        picker = picker
-                    )
-                }
-                MainTab.GALLERY -> {
-                    // Gallery needs status bar padding (no TopAppBar when embedded)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                    ) {
-                        GalleryScreen(
-                            embedded = true,
-                            picker = picker,
-                            viewModel = viewModel,
-                            onOpenImage = onOpenImage,
-                            onOpenVideo = onOpenVideo
-                        )
-                    }
-                }
-                MainTab.SETTINGS -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                    ) {
-                        SettingsScreen()
-                    }
-                }
+    }
+
+    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+        when (selectedTab) {
+            MainTab.FILES -> FilesTabContent(
+                viewModel = viewModel,
+                storageVolumes = storageVolumes,
+                onNavigateToFolder = onNavigateToFolder,
+                onOpenImage = onOpenImage,
+                onOpenVideo = onOpenVideo,
+                picker = picker,
+                bottomBar = navigation
+            )
+            MainTab.GALLERY -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                GalleryScreen(
+                    embedded = true,
+                    picker = picker,
+                    viewModel = viewModel,
+                    onOpenImage = onOpenImage,
+                    onOpenVideo = onOpenVideo,
+                    bottomBar = navigation
+                )
+            }
+            MainTab.SETTINGS -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                Box(Modifier.weight(1f)) { SettingsScreen() }
+                navigation()
             }
         }
     }
@@ -122,6 +102,7 @@ fun MainScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilesTabContent(
+    bottomBar: @Composable () -> Unit,
     viewModel: FileViewModel,
     storageVolumes: List<com.dbilgin.dfiles.data.repository.FileRepository.StorageInfo>,
     onNavigateToFolder: (String) -> Unit,
@@ -135,35 +116,48 @@ private fun FilesTabContent(
     var showStorageSelector by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (selection.isSelectionMode) {
-            Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
-        } else TopAppBar(
+        TopAppBar(
             navigationIcon = {
-                if (picker != null) IconButton(onClick = picker.cancel) {
-                    Icon(Icons.Filled.Close, "Cancel")
+                if (selection.isSelectionMode) {
+                    IconButton(onClick = viewModel::clearSelection) {
+                        Icon(Icons.Filled.Close, "Clear selection")
+                    }
+                } else if (picker != null) {
+                    IconButton(onClick = picker.cancel) {
+                        Icon(Icons.Filled.Close, "Cancel")
+                    }
                 }
             },
             title = {
-                val currentVolume = storageVolumes.find { 
-                    fileListState.currentPath.startsWith(it.path) 
+                val currentVolume = storageVolumes.find { fileListState.currentPath.startsWith(it.path) }
+                val title = when {
+                    selection.isSelectionMode -> "${selection.selectedFiles.size} selected"
+                    picker != null -> "Choose a file"
+                    else -> currentVolume?.name ?: "Files"
                 }
-                Text(if (picker != null) "Choose a file" else currentVolume?.name ?: "Files")
+                Text(title, maxLines = 1)
             },
             actions = {
-                // Storage selector (only show if multiple volumes)
-                if (storageVolumes.size > 1) {
-                    IconButton(onClick = { showStorageSelector = true }) {
-                        Icon(Icons.Filled.Storage, contentDescription = "Select storage")
+                if (selection.isSelectionMode) {
+                    IconButton(onClick = viewModel::selectAll) {
+                        Icon(Icons.Filled.SelectAll, "Select all")
                     }
-                }
-                IconButton(onClick = { viewModel.startSearch() }) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search")
+                } else {
+                    if (storageVolumes.size > 1) {
+                        IconButton(onClick = { showStorageSelector = true }) {
+                            Icon(Icons.Filled.Storage, "Select storage")
+                        }
+                    }
+                    IconButton(onClick = viewModel::startSearch) {
+                        Icon(Icons.Filled.Search, "Search")
+                    }
                 }
             }
         )
 
         // Embedded file list
         EmbeddedFileList(
+            bottomBar = bottomBar,
             viewModel = viewModel,
             onNavigateToFolder = onNavigateToFolder,
             onOpenImage = onOpenImage,

@@ -51,43 +51,11 @@ fun FileItemRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isSelectionMode) {
-            SelectionIndicator(isSelected, Modifier.padding(end = 16.dp))
-        }
-
-        // Thumbnail or Icon
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            if (fileItem.isImage) {
-                AsyncImage(
-                    model = File(fileItem.path),
-                    contentDescription = fileItem.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else if (fileItem.isVideo) {
-                AsyncImage(
-                    model = File(fileItem.path),
-                    contentDescription = fileItem.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Icon(
-                    imageVector = MimeTypeUtils.getFileIcon(fileItem),
-                    contentDescription = null,
-                    modifier = Modifier.size(28.dp),
-                    tint = if (fileItem.isDirectory) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
+        // Keep the thumbnail and text in place while selecting.
+        Box(Modifier.size(48.dp)) {
+            FileThumbnail(fileItem)
+            if (isSelectionMode) {
+                SelectionIndicator(isSelected, Modifier.align(Alignment.BottomEnd).offset(5.dp, 5.dp))
             }
         }
 
@@ -119,6 +87,37 @@ fun FileItemRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FileThumbnail(fileItem: FileItem) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        if (fileItem.isImage || fileItem.isVideo) {
+            AsyncImage(
+                model = File(fileItem.path),
+                contentDescription = fileItem.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Icon(
+                imageVector = MimeTypeUtils.getFileIcon(fileItem),
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
+                tint = if (fileItem.isDirectory) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
         }
     }
 }

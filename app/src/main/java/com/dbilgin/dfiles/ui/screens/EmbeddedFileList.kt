@@ -32,6 +32,7 @@ import java.io.File
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmbeddedFileList(
+    bottomBar: @Composable () -> Unit,
     viewModel: FileViewModel,
     onNavigateToFolder: (String) -> Unit,
     onOpenImage: (images: List<String>, index: Int) -> Unit,
@@ -106,8 +107,9 @@ fun EmbeddedFileList(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Search bar or breadcrumb/actions
-        if (searchState.isSearching && !selectionState.isSelectionMode) {
+        if (searchState.isSearching) {
             SearchBarCompact(
+                enabled = !selectionState.isSelectionMode,
                 query = searchState.query,
                 onQueryChange = { viewModel.search(it) },
                 onClose = { viewModel.stopSearch() },
@@ -119,8 +121,6 @@ fun EmbeddedFileList(
             BreadcrumbRow(
                 picking = picker != null,
                 viewModel = viewModel,
-                isSelectionMode = selectionState.isSelectionMode,
-                selectedCount = selectionState.selectedFiles.size,
                 viewMode = fileListState.viewMode,
                 showHidden = fileListState.showHidden,
                 hasClipboard = clipboardState.files.isNotEmpty(),
@@ -131,8 +131,6 @@ fun EmbeddedFileList(
                 },
                 onToggleHidden = { viewModel.setShowHidden(!fileListState.showHidden) },
                 onShowSort = { showSortDialog = true },
-                onSelectAll = { viewModel.selectAll() },
-                onClearSelection = { viewModel.clearSelection() },
                 onCreateFolder = { showNewFolderDialog = true },
                 onCreateFile = { showNewFileDialog = true },
                 onPaste = { viewModel.paste() }
@@ -263,6 +261,8 @@ fun EmbeddedFileList(
                 onCut = { viewModel.cutToClipboard(items) },
                 onDelete = viewModel::deleteSelected
             )
+        } else {
+            bottomBar()
         }
     }
 
@@ -345,16 +345,12 @@ private fun handleFileOpen(
 private fun BreadcrumbRow(
     picking: Boolean,
     viewModel: FileViewModel,
-    isSelectionMode: Boolean,
-    selectedCount: Int,
     viewMode: ViewMode,
     showHidden: Boolean,
     hasClipboard: Boolean,
     onToggleViewMode: () -> Unit,
     onToggleHidden: () -> Unit,
     onShowSort: () -> Unit,
-    onSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
     onCreateFolder: () -> Unit,
     onCreateFile: () -> Unit,
     onPaste: () -> Unit
@@ -368,69 +364,59 @@ private fun BreadcrumbRow(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isSelectionMode) {
-            IconButton(onClick = onClearSelection) {
-                Icon(Icons.Filled.Close, "Clear selection")
-            }
-            Text("$selectedCount selected", modifier = Modifier.weight(1f))
-            IconButton(onClick = onSelectAll) {
-                Icon(Icons.Filled.SelectAll, "Select all")
-            }
-        } else {
-            // Breadcrumb
-            BreadcrumbNavigation(
-                currentPath = fileListState.currentPath,
-                rootPath = viewModel.getInternalStoragePath(),
-                onNavigateToPath = { viewModel.loadFiles(it) },
-                modifier = Modifier.weight(1f)
+        // Breadcrumb
+        BreadcrumbNavigation(
+            currentPath = fileListState.currentPath,
+            rootPath = viewModel.getInternalStoragePath(),
+            onNavigateToPath = { viewModel.loadFiles(it) },
+            modifier = Modifier.weight(1f)
+        )
+
+        IconButton(onClick = onToggleViewMode) {
+            Icon(
+                if (viewMode == ViewMode.LIST) Icons.Filled.GridView else Icons.Filled.ViewList,
+                "Toggle view"
             )
+        }
 
-            IconButton(onClick = onToggleViewMode) {
-                Icon(
-                    if (viewMode == ViewMode.LIST) Icons.Filled.GridView else Icons.Filled.ViewList,
-                    "Toggle view"
-                )
+        if (!picking) Box {
+            IconButton(onClick = { showMenu = true }) {
+                Icon(Icons.Filled.MoreVert, "More options")
             }
-
-            if (!picking) Box {
-                IconButton(onClick = { showMenu = true }) {
-                    Icon(Icons.Filled.MoreVert, "More options")
-                }
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                DropdownMenuItem(
+                    text = { Text("New folder") },
+                    leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
+                    onClick = { showMenu = false; onCreateFolder() }
+                )
+                DropdownMenuItem(
+                    text = { Text("New file") },
+                    leadingIcon = { Icon(Icons.Filled.NoteAdd, null) },
+                    onClick = { showMenu = false; onCreateFile() }
+                )
+                if (hasClipboard) {
                     DropdownMenuItem(
-                        text = { Text("New folder") },
-                        leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
-                        onClick = { showMenu = false; onCreateFolder() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New file") },
-                        leadingIcon = { Icon(Icons.Filled.NoteAdd, null) },
-                        onClick = { showMenu = false; onCreateFile() }
-                    )
-                    if (hasClipboard) {
-                        DropdownMenuItem(
-                            text = { Text("Paste") },
-                            leadingIcon = { Icon(Icons.Filled.ContentPaste, null) },
-                            onClick = { showMenu = false; onPaste() }
-                        )
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Sort") },
-                        leadingIcon = { Icon(Icons.Filled.Sort, null) },
-                        onClick = { showMenu = false; onShowSort() }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Show hidden")
-                                Spacer(Modifier.weight(1f))
-                                Checkbox(checked = showHidden, onCheckedChange = null)
-                            }
-                        },
-                        onClick = { onToggleHidden() }
+                        text = { Text("Paste") },
+                        leadingIcon = { Icon(Icons.Filled.ContentPaste, null) },
+                        onClick = { showMenu = false; onPaste() }
                     )
                 }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Sort") },
+                    leadingIcon = { Icon(Icons.Filled.Sort, null) },
+                    onClick = { showMenu = false; onShowSort() }
+                )
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Show hidden")
+                            Spacer(Modifier.weight(1f))
+                            Checkbox(checked = showHidden, onCheckedChange = null)
+                        }
+                    },
+                    onClick = { onToggleHidden() }
+                )
             }
         }
     }
@@ -438,6 +424,7 @@ private fun BreadcrumbRow(
 
 @Composable
 private fun SearchBarCompact(
+    enabled: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
@@ -451,10 +438,11 @@ private fun SearchBarCompact(
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onClose) {
+            IconButton(enabled = enabled, onClick = onClose) {
                 Icon(Icons.Filled.ArrowBack, "Close search")
             }
             OutlinedTextField(
+                enabled = enabled,
                 value = query,
                 onValueChange = onQueryChange,
                 placeholder = { Text("Search...") },
@@ -462,7 +450,7 @@ private fun SearchBarCompact(
                 modifier = Modifier.weight(1f)
             )
             if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }) {
+                IconButton(enabled = enabled, onClick = { onQueryChange("") }) {
                     Icon(Icons.Filled.Clear, "Clear")
                 }
             }
@@ -471,7 +459,7 @@ private fun SearchBarCompact(
             modifier = Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(checked = isRecursive, onCheckedChange = { onToggleRecursive() })
+            Checkbox(enabled = enabled, checked = isRecursive, onCheckedChange = { onToggleRecursive() })
             Text("Search in subfolders", style = MaterialTheme.typography.bodySmall)
         }
     }
