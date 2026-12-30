@@ -46,6 +46,29 @@ cd dfiles
 ./gradlew assembleDebug
 ```
 
+## Publishing an APK
+
+Publish a GitHub release or prerelease from a new tag containing the
+[release workflow](.github/workflows/release-apk.yml). The tag supplies
+`versionName`. The workflow run number plus 21 supplies `versionCode` so
+updates advance beyond the last manual build. A manual **Run workflow**
+builds and tests without publishing or deleting anything.
+
+Configure these [Actions secrets](https://github.com/dbilgin/dfiles/settings/secrets/actions)
+using the keystore that signed 2.1.
+
+- `ANDROID_KEYSTORE_BASE64` holds the base64-encoded keystore file.
+- `ANDROID_KEYSTORE_PASSWORD` unlocks the keystore.
+- `ANDROID_KEY_ALIAS` selects the signing key.
+- `ANDROID_KEY_PASSWORD` unlocks that key.
+
+The workflow checks the signing certificate before changing any assets.
+It selects the most recently published release by publication time, removes
+old APKs from published releases, uploads `app-release.apk`, and verifies
+the uploaded size and SHA-256 digest. Drafts, other files, tags and release
+notes are preserved. If upload fails after cleanup, rerun the failed release
+job to restore the download. Reruns of older releases skip publication.
+
 ## Permissions
 
 The app requires storage access to function as a file manager:
