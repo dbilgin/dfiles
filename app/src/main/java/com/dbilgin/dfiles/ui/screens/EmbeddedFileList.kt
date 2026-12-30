@@ -20,20 +20,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.ui.components.*
+import com.dbilgin.dfiles.Picker
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import com.dbilgin.dfiles.ui.viewmodel.OperationResult
 import com.dbilgin.dfiles.ui.viewmodel.ViewMode
 import com.dbilgin.dfiles.util.FileUtils
 import java.io.File
-
-private fun fileMatchesPickerType(fileItem: FileItem, pickerType: String?): Boolean {
-    if (pickerType == null) return true
-    return when (pickerType) {
-        "image/*" -> fileItem.isImage
-        "video/*" -> fileItem.isVideo
-        else -> true // */* or any other type
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,10 +34,7 @@ fun EmbeddedFileList(
     onNavigateToFolder: (String) -> Unit,
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
-    pickerMode: Boolean = false,
-    pickerType: String? = null,
-    onPickFile: ((path: String, mimeType: String) -> Unit)? = null,
-    onPickerCancel: (() -> Unit)? = null
+    picker: Picker? = null
 ) {
     val context = LocalContext.current
     val fileListState by viewModel.fileListState.collectAsState()
@@ -66,7 +55,7 @@ fun EmbeddedFileList(
     var fileToDelete by remember { mutableStateOf<FileItem?>(null) }
 
     fun openItem(item: FileItem) {
-        handleFileOpen(item, viewModel, context, onOpenImage, onOpenVideo, pickerType, onPickFile) {
+        handleFileOpen(item, viewModel, context, onOpenImage, onOpenVideo, picker) {
             openWith = it
         }
     }
@@ -78,7 +67,7 @@ fun EmbeddedFileList(
 
     // Handle system back button
     val backHandlerEnabled = selectionState.isSelectionMode || searchState.isSearching ||
-        !viewModel.isRootPath() || (pickerMode && viewModel.isRootPath())
+        !viewModel.isRootPath() || picker != null
     BackHandler(enabled = backHandlerEnabled) {
         when {
             selectionState.isSelectionMode -> viewModel.clearSelection()
@@ -89,7 +78,7 @@ fun EmbeddedFileList(
                     viewModel.loadFiles(parentPath)
                 }
             }
-            pickerMode && viewModel.isRootPath() -> onPickerCancel?.invoke()
+            picker != null -> picker.cancel()
         }
     }
 
@@ -108,10 +97,14 @@ fun EmbeddedFileList(
         }
     }
 
-    val displayedFiles = if (searchState.isSearching && searchState.query.isNotBlank()) {
+    val candidates = if (searchState.isSearching && searchState.query.isNotBlank()) {
         searchState.results
     } else {
         fileListState.files
+    }
+
+    val displayedFiles = remember(candidates, picker) {
+        if (picker == null) candidates else candidates.filter { it.isDirectory || picker.types.accepts(it.mimeType) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -127,6 +120,7 @@ fun EmbeddedFileList(
         } else {
             // Breadcrumb and actions row
             BreadcrumbRow(
+                picking = picker != null,
                 viewModel = viewModel,
                 isSelectionMode = selectionState.isSelectionMode,
                 selectedCount = selectionState.selectedFiles.size,
@@ -194,8 +188,7 @@ fun EmbeddedFileList(
                                         onItemClick(fileItem)
                                     },
                                     onLongClick = {
-                                        // Long press shows action sheet (which includes info/details)
-                                        showActionsSheet = fileItem
+                                        if (picker == null) showActionsSheet = fileItem
                                     }
                                 )
                                 HorizontalDivider()
@@ -218,8 +211,7 @@ fun EmbeddedFileList(
                                         onItemClick(fileItem)
                                     },
                                     onLongClick = {
-                                        // Long press shows action sheet (which includes info/details)
-                                        showActionsSheet = fileItem
+                                        if (picker == null) showActionsSheet = fileItem
                                     }
                                 )
                             }
@@ -350,12 +342,11 @@ private fun handleFileOpen(
     context: android.content.Context,
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
-    pickerType: String? = null,
-    onPickFile: ((path: String, mimeType: String) -> Unit)?,
+    picker: Picker?,
     onOpenWith: (FileItem) -> Unit
 ) {
-    if (onPickFile != null && !fileItem.isDirectory && fileMatchesPickerType(fileItem, pickerType)) {
-        onPickFile(fileItem.path, fileItem.mimeType)
+    if (picker != null && !fileItem.isDirectory) {
+        picker.select(fileItem.path, fileItem.mimeType)
         return
     }
     when {
@@ -394,6 +385,7 @@ private fun handleFileOpen(
 
 @Composable
 private fun BreadcrumbRow(
+    picking: Boolean,
     viewModel: FileViewModel,
     isSelectionMode: Boolean,
     selectedCount: Int,
@@ -442,7 +434,7 @@ private fun BreadcrumbRow(
                 )
             }
 
-            Box {
+            if (!picking) Box {
                 IconButton(onClick = { showMenu = true }) {
                     Icon(Icons.Filled.MoreVert, "More options")
                 }

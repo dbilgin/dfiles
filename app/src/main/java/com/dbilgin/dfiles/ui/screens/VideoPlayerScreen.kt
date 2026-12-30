@@ -1,6 +1,7 @@
 package com.dbilgin.dfiles.ui.screens
 
 import android.media.MediaPlayer
+import android.net.Uri
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -43,7 +44,8 @@ fun VideoPlayerScreen(
     videos: List<String>,
     startIndex: Int,
     onNavigateBack: () -> Unit,
-    onDelete: ((String) -> Unit)? = null
+    onDelete: ((String) -> Unit)? = null,
+    externalUri: Uri? = null
 ) {
     val context = LocalContext.current
     val pagerState = rememberPagerState(
@@ -78,6 +80,7 @@ fun VideoPlayerScreen(
         ) { page ->
             VideoPlayer(
                 videoPath = videos[page],
+                externalUri = externalUri,
                 active = page == pagerState.currentPage,
                 showControls = showControls,
                 onShowControls = { showControls = it },
@@ -96,7 +99,7 @@ fun VideoPlayerScreen(
                 title = { 
                     Column {
                         Text(
-                            text = currentFile.name,
+                            text = externalUri?.lastPathSegment ?: currentFile.name,
                             maxLines = 1,
                             color = Color.White,
                             style = MaterialTheme.typography.titleMedium
@@ -118,11 +121,13 @@ fun VideoPlayerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { FileUtils.shareFile(context, FileItem.fromFile(currentFile)) }) {
-                        Icon(Icons.Filled.Share, "Share", tint = Color.White)
-                    }
-                    IconButton(onClick = { openWith = FileItem.fromFile(currentFile) }) {
-                        Icon(Icons.Filled.OpenInNew, "Open with", tint = Color.White)
+                    if (externalUri == null) {
+                        IconButton(onClick = { FileUtils.shareFile(context, FileItem.fromFile(currentFile)) }) {
+                            Icon(Icons.Filled.Share, "Share", tint = Color.White)
+                        }
+                        IconButton(onClick = { openWith = FileItem.fromFile(currentFile) }) {
+                            Icon(Icons.Filled.OpenInNew, "Open with", tint = Color.White)
+                        }
                     }
                     if (onDelete != null) {
                         IconButton(onClick = { showDeleteDialog = true }) {
@@ -168,6 +173,7 @@ fun VideoPlayerScreen(
 @Composable
 private fun VideoPlayer(
     videoPath: String,
+    externalUri: Uri?,
     active: Boolean,
     showControls: Boolean,
     onShowControls: (Boolean) -> Unit,
@@ -176,7 +182,7 @@ private fun VideoPlayer(
 ) {
     // Each pager page owns its playback state. Preloading a neighbor must not change this timeline.
     val file = remember(videoPath) { File(videoPath) }
-    val fileSize = remember(file) { formatFileSize(file.length()) }
+    val fileSize = remember(file, externalUri) { if (externalUri == null) formatFileSize(file.length()) else "" }
     var view by remember { mutableStateOf<VideoView?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var duration by remember { mutableIntStateOf(0) }
@@ -243,7 +249,7 @@ private fun VideoPlayer(
                         playRequested = false
                         if (isActive) onShowControls(true)
                     }
-                    setVideoURI(FileProvider.getUriForFile(context, "${context.packageName}.provider", file))
+                    setVideoURI(externalUri ?: FileProvider.getUriForFile(context, "${context.packageName}.provider", file))
                 }
             },
             modifier = Modifier.fillMaxSize(),

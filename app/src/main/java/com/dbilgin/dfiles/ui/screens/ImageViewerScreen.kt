@@ -1,5 +1,6 @@
 package com.dbilgin.dfiles.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -34,7 +35,8 @@ fun ImageViewerScreen(
     images: List<String>,
     startIndex: Int,
     onNavigateBack: () -> Unit,
-    onDelete: ((String) -> Unit)? = null
+    onDelete: ((String) -> Unit)? = null,
+    externalUri: Uri? = null
 ) {
     val context = LocalContext.current
     val pagerState = rememberPagerState(
@@ -69,6 +71,7 @@ fun ImageViewerScreen(
             val imagePath = images[page]
             ZoomableImage(
                 imagePath = imagePath,
+                externalUri = externalUri,
                 onTap = { showControls = !showControls }
             )
         }
@@ -79,7 +82,7 @@ fun ImageViewerScreen(
                 title = { 
                     Column {
                         Text(
-                            text = currentFile.name,
+                            text = externalUri?.lastPathSegment ?: currentFile.name,
                             maxLines = 1,
                             color = Color.White,
                             style = MaterialTheme.typography.titleMedium
@@ -101,11 +104,13 @@ fun ImageViewerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { FileUtils.shareFile(context, FileItem.fromFile(currentFile)) }) {
-                        Icon(Icons.Filled.Share, "Share", tint = Color.White)
-                    }
-                    IconButton(onClick = { openWith = FileItem.fromFile(currentFile) }) {
-                        Icon(Icons.Filled.OpenInNew, "Open with", tint = Color.White)
+                    if (externalUri == null) {
+                        IconButton(onClick = { FileUtils.shareFile(context, FileItem.fromFile(currentFile)) }) {
+                            Icon(Icons.Filled.Share, "Share", tint = Color.White)
+                        }
+                        IconButton(onClick = { openWith = FileItem.fromFile(currentFile) }) {
+                            Icon(Icons.Filled.OpenInNew, "Open with", tint = Color.White)
+                        }
                     }
                     if (onDelete != null) {
                         IconButton(onClick = { showDeleteDialog = true }) {
@@ -119,8 +124,7 @@ fun ImageViewerScreen(
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            // Bottom info bar
-            Surface(
+            if (externalUri == null) Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth(),
@@ -171,6 +175,7 @@ fun ImageViewerScreen(
 @Composable
 private fun ZoomableImage(
     imagePath: String,
+    externalUri: Uri?,
     onTap: () -> Unit
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
@@ -182,8 +187,17 @@ private fun ZoomableImage(
         offset = Offset.Zero
     }
 
+    var failed by remember(imagePath) { mutableStateOf(false) }
+    if (failed) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Unable to open this image", color = Color.White)
+        }
+        return
+    }
+
     AsyncImage(
-        model = File(imagePath),
+        model = externalUri ?: File(imagePath),
+        onError = { failed = true },
         contentDescription = null,
         modifier = Modifier
             .fillMaxSize()

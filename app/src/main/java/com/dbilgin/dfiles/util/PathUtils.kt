@@ -10,6 +10,16 @@ import android.provider.OpenableColumns
 import java.io.File
 
 object PathUtils {
+    // Limit externally supplied folder hints to mounted shared storage.
+    fun browsingFolder(context: Context, intent: Intent): String? {
+        val path = extractPathFromIntent(context, intent) ?: return null
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return null
+        val folder = if (file.isDirectory) file else file.parentFile ?: return null
+        if (!folder.isDirectory) return null
+        val storage = context.getSystemService(android.os.storage.StorageManager::class.java)
+        return folder.path.takeIf { storage.getStorageVolume(folder) != null }
+    }
+
     
     /**
      * Extracts file path from an intent, handling both file:// and content:// URIs

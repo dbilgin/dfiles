@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="files"
+        android:icon="@drawable/ic_shortcut_files"
+        android:shortcutShortLabel="@string/files">
+        <intent
+            android:action="com.dbilgin.dfiles.SHOW_FILES"
+            android:targetPackage="com.dbilgin.dfiles"
+            android:targetClass="com.dbilgin.dfiles.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="gallery"
+        android:icon="@drawable/ic_shortcut_gallery"
+        android:shortcutShortLabel="@string/gallery">
+        <intent
+            android:action="com.dbilgin.dfiles.SHOW_GALLERY"
+            android:targetPackage="com.dbilgin.dfiles"
+            android:targetClass="com.dbilgin.dfiles.MainActivity" />
+    </shortcut>
+</shortcuts>

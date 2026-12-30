@@ -6,8 +6,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.dbilgin.dfiles.Picker
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 
 enum class MainTab {
@@ -18,58 +20,45 @@ enum class MainTab {
 fun MainScreen(
     viewModel: FileViewModel,
     initialTab: MainTab = MainTab.FILES,
-    initialPath: String? = null,
     onNavigateToFolder: (String) -> Unit,
-    onOpenImage: (images: List<String>, index: Int, fromTab: String) -> Unit,
-    onOpenVideo: (videos: List<String>, index: Int, fromTab: String) -> Unit,
-    pickerMode: Boolean = false,
-    pickerType: String? = null,
-    onPickFile: ((path: String, mimeType: String) -> Unit)? = null,
-    onPickerCancel: (() -> Unit)? = null
+    onOpenImage: (images: List<String>, index: Int) -> Unit,
+    onOpenVideo: (videos: List<String>, index: Int) -> Unit,
+    onTabSelected: (MainTab) -> Unit,
+    picker: Picker? = null
 ) {
     // Use initialTab as key to ensure tab resets when route changes
-    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
     val storageVolumes by viewModel.storageVolumes.collectAsState()
     
     val fileListState by viewModel.fileListState.collectAsState()
     
-    // Update tab when initialTab changes (e.g., when navigating back from image viewer)
-    LaunchedEffect(initialTab) {
-        selectedTab = initialTab
+    fun selectTab(tab: MainTab) {
+        selectedTab = tab
+        if (picker == null && tab != MainTab.SETTINGS) onTabSelected(tab)
     }
-    
+
     LaunchedEffect(Unit) {
-        viewModel.loadStorageInfo()
-        // If we have an initial path, load it
-        if (initialPath != null) {
-            viewModel.loadFiles(initialPath)
-        } else if (fileListState.currentPath.isEmpty()) {
-            // Only load default if there's no current path (first time)
-            val internalPath = viewModel.getInternalStoragePath()
-            viewModel.loadFiles(internalPath)
+        if (fileListState.currentPath.isEmpty()) {
+            viewModel.loadFiles(viewModel.getInternalStoragePath())
         }
-        // Otherwise, keep the current path from ViewModel (preserves folder when navigating back)
     }
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            if (picker == null || picker.types.images || picker.types.videos) NavigationBar {
                 NavigationBarItem(
                     icon = { Icon(Icons.Filled.Folder, contentDescription = "Files") },
                     label = { Text("Files") },
                     selected = selectedTab == MainTab.FILES,
-                    onClick = { selectedTab = MainTab.FILES }
+                    onClick = { selectTab(MainTab.FILES) }
                 )
                 NavigationBarItem(
                     icon = { Icon(Icons.Filled.Photo, contentDescription = "Gallery") },
                     label = { Text("Gallery") },
                     selected = selectedTab == MainTab.GALLERY,
-                    onClick = { 
-                        selectedTab = MainTab.GALLERY
-                        viewModel.loadGallery()
-                    }
+                    onClick = { selectTab(MainTab.GALLERY) }
                 )
-                NavigationBarItem(
+                if (picker == null) NavigationBarItem(
                     icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
                     label = { Text("Settings") },
                     selected = selectedTab == MainTab.SETTINGS,
@@ -90,12 +79,9 @@ fun MainScreen(
                         viewModel = viewModel,
                         storageVolumes = storageVolumes,
                         onNavigateToFolder = onNavigateToFolder,
-                        onOpenImage = { images, index -> onOpenImage(images, index, "FILES") },
-                        onOpenVideo = { videos, index -> onOpenVideo(videos, index, "FILES") },
-                        pickerMode = pickerMode,
-                        pickerType = pickerType,
-                        onPickFile = onPickFile,
-                        onPickerCancel = onPickerCancel
+                        onOpenImage = onOpenImage,
+                        onOpenVideo = onOpenVideo,
+                        picker = picker
                     )
                 }
                 MainTab.GALLERY -> {
@@ -105,10 +91,12 @@ fun MainScreen(
                             .fillMaxSize()
                             .statusBarsPadding()
                     ) {
-                        GalleryTabContent(
+                        GalleryScreen(
+                            embedded = true,
+                            picker = picker,
                             viewModel = viewModel,
-                            onOpenImage = { images, index -> onOpenImage(images, index, "GALLERY") },
-                            onOpenVideo = { videos, index -> onOpenVideo(videos, index, "GALLERY") }
+                            onOpenImage = onOpenImage,
+                            onOpenVideo = onOpenVideo
                         )
                     }
                 }
@@ -134,26 +122,25 @@ private fun FilesTabContent(
     onNavigateToFolder: (String) -> Unit,
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
-    pickerMode: Boolean = false,
-    pickerType: String? = null,
-    onPickFile: ((path: String, mimeType: String) -> Unit)? = null,
-    onPickerCancel: (() -> Unit)? = null
+    picker: Picker? = null
 ) {
     val fileListState by viewModel.fileListState.collectAsState()
-    val selectionState by viewModel.selectionState.collectAsState()
-    val clipboardState by viewModel.clipboardState.collectAsState()
-    val searchState by viewModel.searchState.collectAsState()
-    
+
     var showStorageSelector by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Top bar with storage selector
         TopAppBar(
+            navigationIcon = {
+                if (picker != null) IconButton(onClick = picker.cancel) {
+                    Icon(Icons.Filled.Close, "Cancel")
+                }
+            },
             title = {
                 val currentVolume = storageVolumes.find { 
                     fileListState.currentPath.startsWith(it.path) 
                 }
-                Text(currentVolume?.name ?: "Files")
+                Text(if (picker != null) "Choose a file" else currentVolume?.name ?: "Files")
             },
             actions = {
                 // Storage selector (only show if multiple volumes)
@@ -174,10 +161,7 @@ private fun FilesTabContent(
             onNavigateToFolder = onNavigateToFolder,
             onOpenImage = onOpenImage,
             onOpenVideo = onOpenVideo,
-            pickerMode = pickerMode,
-            pickerType = pickerType,
-            onPickFile = onPickFile,
-            onPickerCancel = onPickerCancel
+            picker = picker
         )
     }
 
@@ -216,18 +200,4 @@ private fun FilesTabContent(
             }
         )
     }
-}
-
-@Composable
-private fun GalleryTabContent(
-    viewModel: FileViewModel,
-    onOpenImage: (images: List<String>, index: Int) -> Unit,
-    onOpenVideo: (videos: List<String>, index: Int) -> Unit
-) {
-    GalleryScreen(
-        viewModel = viewModel,
-        onOpenImage = onOpenImage,
-        onOpenVideo = onOpenVideo,
-        embedded = true
-    )
 }

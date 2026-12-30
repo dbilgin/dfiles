@@ -2,6 +2,7 @@ package com.dbilgin.dfiles.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -93,6 +94,24 @@ fun SettingsScreen() {
                 }
             }
 
+            Spacer(modifier = Modifier.height(28.dp))
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Files and Gallery", style = MaterialTheme.typography.titleMedium)
+                    Text("Touch and hold the app icon to open Files or Gallery. Drag either shortcut to your home screen.")
+                    Text("When Android asks how to open a file, choose dfiles and tap Always if available. Some apps use the system picker.")
+                }
+                ListItem(
+                    headlineContent = { Text("Default apps") },
+                    trailingContent = { Icon(Icons.Filled.OpenInNew, null) },
+                    modifier = Modifier.clickable {
+                        val defaults = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        context.startActivity(if (defaults.resolveActivity(context.packageManager) != null) defaults else details)
+                    }
+                )
+            }
             Spacer(modifier = Modifier.height(28.dp))
 
             // About section

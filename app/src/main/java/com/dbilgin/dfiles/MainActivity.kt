@@ -1,18 +1,23 @@
 package com.dbilgin.dfiles
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
@@ -29,63 +34,34 @@ import com.dbilgin.dfiles.ui.screens.PermissionScreen
 import com.dbilgin.dfiles.ui.screens.VideoPlayerScreen
 import com.dbilgin.dfiles.ui.theme.DfilesTheme
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
+import com.dbilgin.dfiles.util.FileMimeTypes
 import com.dbilgin.dfiles.util.PathUtils
+import com.dbilgin.dfiles.util.PermissionUtils
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    
+    private var request by mutableStateOf<Intent?>(null)
+    private val legacyPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        
+        request = intent
         setContent {
             DfilesTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    val isPickerMode = intent?.action == Intent.ACTION_GET_CONTENT ||
-                        intent?.action == Intent.ACTION_PICK
-                    val pickerType = when {
-                        !isPickerMode -> null
-                        intent?.type?.startsWith("image/") == true -> "image/*"
-                        intent?.type?.startsWith("video/") == true -> "video/*"
-                        else -> intent?.type ?: "*/*"
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    request?.let { incoming ->
+                        key(incoming.action, incoming.data, incoming.type, incoming.categories) {
+                            HandleRequest(incoming)
+                        }
                     }
-                    val onPickFile: ((path: String, mimeType: String) -> Unit)? =
-                        if (isPickerMode) { path, _ ->
-                            val file = File(path)
-                            if (file.exists()) {
-                                val uri = FileProvider.getUriForFile(
-                                    this@MainActivity,
-                                    "com.dbilgin.dfiles.provider",
-                                    file
-                                )
-                                setResult(Activity.RESULT_OK, Intent().apply {
-                                    data = uri
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                })
-                                finish()
-                            }
-                        } else null
-                    val onPickerCancel: (() -> Unit)? =
-                        if (isPickerMode) {
-                            {
-                                setResult(Activity.RESULT_CANCELED)
-                                finish()
-                            }
-                        } else null
-                    DfilesNavigation(
-                        onRequestPermission = { requestStoragePermission() },
-                        intent = intent,
-                        pickerMode = isPickerMode,
-                        pickerType = pickerType,
-                        onPickFile = onPickFile,
-                        onPickerCancel = onPickerCancel
-                    )
                 }
             }
         }
@@ -94,118 +70,167 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        // Recreate to handle new intent
-        recreate()
+        request = intent
+    }
+
+    @Composable
+    private fun HandleRequest(incoming: Intent) {
+        val mime by produceState<String?>(null, incoming) {
+            value = withContext(Dispatchers.IO) { incoming.requestType(this@MainActivity) }
+        }
+        val type = mime ?: return
+        val uri = incoming.data
+        if (incoming.action == Intent.ACTION_VIEW && uri != null &&
+            (uri.scheme == "content" || uri.scheme == "file")
+        ) {
+            // Preserve the provider's read grant. A shared item may have no filesystem path.
+            if (type.startsWith("image/")) {
+                ImageViewerScreen(listOf(uri.toString()), 0, ::finish, externalUri = uri)
+                return
+            }
+            if (type.startsWith("video/")) {
+                VideoPlayerScreen(listOf(uri.toString()), 0, ::finish, externalUri = uri)
+                return
+            }
+        }
+
+        val picker = remember(incoming, type) {
+            if (incoming.action == Intent.ACTION_GET_CONTENT || incoming.action == Intent.ACTION_PICK) {
+                val types = PickerTypes(type, incoming.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList().orEmpty())
+                Picker(types, { path, mimeType ->
+                    if (types.accepts(mimeType)) returnFile(path, mimeType)
+                }, ::finish)
+            } else null
+        }
+        val prefs = remember { getSharedPreferences("navigation", MODE_PRIVATE) }
+        val start = remember(incoming, picker) {
+            val launch = incoming.selector ?: incoming
+            when {
+                picker != null -> if (picker.types.mediaOnly) MainTab.GALLERY else MainTab.FILES
+                incoming.action == Intent.ACTION_VIEW -> MainTab.FILES
+                launch.action == "com.dbilgin.dfiles.SHOW_GALLERY" ||
+                    launch.hasCategory(Intent.CATEGORY_APP_GALLERY) -> MainTab.GALLERY
+                launch.action == "com.dbilgin.dfiles.SHOW_FILES" ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && launch.hasCategory(Intent.CATEGORY_APP_FILES)) -> MainTab.FILES
+                prefs.getString("lastTab", null) == MainTab.GALLERY.name -> MainTab.GALLERY
+                else -> MainTab.FILES
+            }
+        }
+        DfilesNavigation(
+            onRequestPermission = ::requestStoragePermission,
+            intent = incoming,
+            initialTab = start,
+            picker = picker,
+            onTabSelected = { prefs.edit().putString("lastTab", it.name).apply() }
+        )
+    }
+
+    private fun returnFile(path: String, mime: String) {
+        val file = File(path)
+        if (!file.isFile || !file.canRead()) {
+            Toast.makeText(this, "File is no longer available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.provider", file)
+        setResult(Activity.RESULT_OK, Intent().apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        finish()
     }
 
     private fun requestStoragePermission() {
-        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-            data = Uri.parse("package:$packageName")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+        } else {
+            legacyPermissions.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
         }
-        startActivity(intent)
     }
 }
 
+private fun Intent.requestType(context: Context): String {
+    val declared = type?.substringBefore(';')?.trim()?.lowercase()
+    if (action != Intent.ACTION_PICK && action != Intent.ACTION_VIEW) return declared ?: "*/*"
+    if (declared != null && declared != "*/*" && declared != FileMimeTypes.BINARY) return declared
+    val uri = data ?: return declared ?: "*/*"
+    val resolved = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+    if (resolved != null && resolved != FileMimeTypes.BINARY && resolved != "*/*") return resolved.lowercase()
+    if (action == Intent.ACTION_PICK) return declared ?: "*/*"
+    return FileMimeTypes.resolve(uri.lastPathSegment?.substringAfterLast('.', "").orEmpty())
+}
+
 @Composable
-fun DfilesNavigation(
+private fun DfilesNavigation(
     onRequestPermission: () -> Unit,
-    intent: Intent?,
-    pickerMode: Boolean = false,
-    pickerType: String? = null,
-    onPickFile: ((path: String, mimeType: String) -> Unit)? = null,
-    onPickerCancel: (() -> Unit)? = null
+    intent: Intent,
+    initialTab: MainTab,
+    picker: Picker?,
+    onTabSelected: (MainTab) -> Unit
 ) {
     val navController = rememberNavController()
     val viewModel: FileViewModel = viewModel()
-    
-    var hasPermission by remember { mutableStateOf(Environment.isExternalStorageManager()) }
-    
-    // Extract path from deeplink intent
     val context = LocalContext.current
-    val deeplinkPath = remember(intent) {
-        PathUtils.extractPathFromIntent(context, intent)
-    }
-    
-    LaunchedEffect(Unit) {
-        hasPermission = Environment.isExternalStorageManager()
-    }
+    val hasPermission = remember { PermissionUtils.hasStoragePermission(context) }
+    val startRoute = "main"
 
     NavHost(
         navController = navController,
-        startDestination = if (hasPermission) "main/FILES" else "permission"
+        startDestination = if (hasPermission) startRoute else "permission"
     ) {
         composable("permission") {
             PermissionScreen(
                 onRequestPermission = onRequestPermission,
                 onPermissionGranted = {
-                    hasPermission = true
-                    navController.navigate("main/FILES") {
+                    navController.navigate(startRoute) {
                         popUpTo("permission") { inclusive = true }
                     }
                 }
             )
         }
 
-        composable(
-            route = "main/{tab}",
-            arguments = listOf(navArgument("tab") { type = NavType.StringType })
-        ) { backStackEntry ->
-            // Determine initial path - use deeplink path's parent folder if available
-            val initialPath = remember(deeplinkPath) {
-                deeplinkPath?.let { path ->
-                    val file = File(path)
-                    if (file.isDirectory) path
-                    else file.parent ?: Environment.getExternalStorageDirectory().absolutePath
+        composable(startRoute) {
+            var pendingFolder by rememberSaveable { mutableStateOf(intent.action == Intent.ACTION_VIEW) }
+            if (pendingFolder) {
+                LaunchedEffect(intent) {
+                    val folder = withContext(Dispatchers.IO) {
+                        PathUtils.browsingFolder(context, intent)
+                    }
+                    viewModel.loadFiles(folder ?: viewModel.getInternalStoragePath())
+                    pendingFolder = false
                 }
+                return@composable
             }
-            
-            // Get saved tab from route, default to FILES
-            val tabString = backStackEntry.arguments?.getString("tab") ?: "FILES"
-            val savedTab = remember(tabString) {
-                try { MainTab.valueOf(tabString) } catch (e: Exception) { MainTab.FILES }
-            }
-            
+
             MainScreen(
                 viewModel = viewModel,
-                initialTab = savedTab,
-                initialPath = initialPath,
+                initialTab = initialTab,
                 onNavigateToFolder = { path ->
                     viewModel.loadFiles(path)
                 },
-                onOpenImage = { images, index, fromTab ->
+                onOpenImage = { images, index ->
                     val encodedImages = images.joinToString("|") { 
                         URLEncoder.encode(it, StandardCharsets.UTF_8.toString()) 
                     }
-                    navController.navigate("imageViewer/$fromTab/$index/$encodedImages") {
-                        // Save state so we can restore tab and folder when navigating back
-                        launchSingleTop = false
-                    }
+                    navController.navigate("imageViewer/$index/$encodedImages")
                 },
-                onOpenVideo = { videos, index, fromTab ->
+                onOpenVideo = { videos, index ->
                     val encodedVideos = videos.joinToString("|") { 
                         URLEncoder.encode(it, StandardCharsets.UTF_8.toString()) 
                     }
-                    navController.navigate("videoPlayer/$fromTab/$index/$encodedVideos") {
-                        // Save state so we can restore tab and folder when navigating back
-                        launchSingleTop = false
-                    }
+                    navController.navigate("videoPlayer/$index/$encodedVideos")
                 },
-                pickerMode = pickerMode,
-                pickerType = pickerType,
-                onPickFile = onPickFile,
-                onPickerCancel = onPickerCancel
+                picker = picker,
+                onTabSelected = onTabSelected
             )
         }
 
         composable(
-            route = "imageViewer/{fromTab}/{index}/{images}",
+            route = "imageViewer/{index}/{images}",
             arguments = listOf(
-                navArgument("fromTab") { type = NavType.StringType },
                 navArgument("index") { type = NavType.IntType },
                 navArgument("images") { type = NavType.StringType }
             )
         ) { backStackEntry ->
-            val fromTab = backStackEntry.arguments?.getString("fromTab") ?: "FILES"
             val index = backStackEntry.arguments?.getInt("index") ?: 0
             val encodedImages = backStackEntry.arguments?.getString("images") ?: ""
             val images = encodedImages.split("|").map { 
@@ -215,38 +240,21 @@ fun DfilesNavigation(
             ImageViewerScreen(
                 images = images,
                 startIndex = index,
-                onNavigateBack = { 
-                    // First pop the image viewer from the stack
-                    navController.popBackStack()
-                    // Then navigate to the correct tab route based on fromTab
-                    // This ensures we go back to the correct tab even if the route wasn't updated when tab changed
-                    navController.navigate("main/$fromTab") {
-                        // Don't create duplicate entries if already at that route
-                        launchSingleTop = true
-                        // Restore state
-                        restoreState = true
-                    }
-                },
+                onNavigateBack = { navController.popBackStack() },
                 onDelete = { deletedPath ->
                     viewModel.getFileDetails(deletedPath)?.let { viewModel.deleteFile(it) }
                     navController.popBackStack()
-                    navController.navigate("main/$fromTab") {
-                        launchSingleTop = true
-                        restoreState = true
-                    }
                 }
             )
         }
 
         composable(
-            route = "videoPlayer/{fromTab}/{index}/{videos}",
+            route = "videoPlayer/{index}/{videos}",
             arguments = listOf(
-                navArgument("fromTab") { type = NavType.StringType },
                 navArgument("index") { type = NavType.IntType },
                 navArgument("videos") { type = NavType.StringType }
             )
         ) { backStackEntry ->
-            val fromTab = backStackEntry.arguments?.getString("fromTab") ?: "FILES"
             val index = backStackEntry.arguments?.getInt("index") ?: 0
             val encodedVideos = backStackEntry.arguments?.getString("videos") ?: ""
             val videos = encodedVideos.split("|").map { 
@@ -256,22 +264,10 @@ fun DfilesNavigation(
             VideoPlayerScreen(
                 videos = videos,
                 startIndex = index,
-                onNavigateBack = { 
-                    // First pop the video player from the stack
-                    navController.popBackStack()
-                    // Then navigate to the correct tab route based on fromTab
-                    navController.navigate("main/$fromTab") {
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
+                onNavigateBack = { navController.popBackStack() },
                 onDelete = { deletedPath ->
                     viewModel.getFileDetails(deletedPath)?.let { viewModel.deleteFile(it) }
                     navController.popBackStack()
-                    navController.navigate("main/$fromTab") {
-                        launchSingleTop = true
-                        restoreState = true
-                    }
                 }
             )
         }

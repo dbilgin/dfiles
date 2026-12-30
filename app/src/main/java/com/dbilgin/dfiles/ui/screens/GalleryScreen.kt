@@ -29,6 +29,7 @@ import coil.compose.AsyncImage
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.ui.components.DeleteConfirmationDialog
 import com.dbilgin.dfiles.ui.components.SelectionActionBar
+import com.dbilgin.dfiles.Picker
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import com.dbilgin.dfiles.ui.viewmodel.GalleryFolder
 import com.dbilgin.dfiles.ui.viewmodel.OperationResult
@@ -41,6 +42,7 @@ fun GalleryScreen(
     viewModel: FileViewModel,
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
+    picker: Picker? = null,
     embedded: Boolean = false
 ) {
     val context = LocalContext.current
@@ -52,6 +54,15 @@ fun GalleryScreen(
     LaunchedEffect(Unit) {
         viewModel.loadGallery()
     }
+
+    val images = remember(galleryState.imageFolders, picker) { galleryState.imageFolders.filteredFor(picker) }
+    val videos = remember(galleryState.videoFolders, picker) { galleryState.videoFolders.filteredFor(picker) }
+    val allowImages = picker?.types?.images != false
+    val allowVideos = picker?.types?.videos != false
+    val showVideos = !allowImages || (allowVideos && galleryState.selectedTab == 1)
+    val folders = if (showVideos) videos else images
+
+    if (picker != null) BackHandler { picker.cancel() }
 
     // Handle back button for selection mode
     BackHandler(enabled = galleryState.isSelectionMode) {
@@ -81,6 +92,18 @@ fun GalleryScreen(
             )
         }
 
+        if (picker != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = picker.cancel) { Icon(Icons.Filled.Close, "Cancel") }
+                val title = when {
+                    !allowImages -> "Choose a video"
+                    !allowVideos -> "Choose an image"
+                    else -> "Choose an image or video"
+                }
+                Text(title, style = MaterialTheme.typography.titleLarge)
+            }
+        }
+
         // Selection mode header
         if (galleryState.isSelectionMode) {
             Surface(
@@ -105,12 +128,12 @@ fun GalleryScreen(
         }
 
         // Tabs
-        TabRow(selectedTabIndex = galleryState.selectedTab) {
+        if (allowImages && allowVideos) TabRow(selectedTabIndex = galleryState.selectedTab) {
             Tab(
                 selected = galleryState.selectedTab == 0,
                 onClick = { viewModel.setGalleryTab(0) },
                 text = { 
-                    val count = galleryState.imageFolders.sumOf { it.items.size }
+                    val count = images.sumOf { it.items.size }
                     Text("Images ($count)") 
                 },
                 icon = { Icon(Icons.Filled.Image, null) }
@@ -119,7 +142,7 @@ fun GalleryScreen(
                 selected = galleryState.selectedTab == 1,
                 onClick = { viewModel.setGalleryTab(1) },
                 text = { 
-                    val count = galleryState.videoFolders.sumOf { it.items.size }
+                    val count = videos.sumOf { it.items.size }
                     Text("Videos ($count)") 
                 },
                 icon = { Icon(Icons.Filled.VideoLibrary, null) }
@@ -141,52 +164,29 @@ fun GalleryScreen(
                         Text("Scanning for media...", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                galleryState.selectedTab == 0 -> {
-                    if (galleryState.imageFolders.isEmpty()) {
-                        EmptyState("No images found", Icons.Filled.Image)
-                    } else {
-                        FolderList(
-                            folders = galleryState.imageFolders,
-                            selectedItems = galleryState.selectedItems,
-                            isSelectionMode = galleryState.isSelectionMode,
-                            onFolderToggle = { viewModel.toggleGalleryFolderExpanded(it) },
-                            onItemClick = { folder, item ->
-                                if (galleryState.isSelectionMode) {
-                                    viewModel.toggleGalleryItemSelection(item.path)
-                                } else {
-                                    val images = folder.items.map { it.path }
-                                    val index = images.indexOf(item.path).coerceAtLeast(0)
-                                    onOpenImage(images, index)
-                                }
-                            },
-                            onItemLongClick = { viewModel.toggleGalleryItemSelection(it.path) },
-                            showPlayIcon = false
-                        )
-                    }
+                folders.isEmpty() -> {
+                    if (showVideos) EmptyState("No videos found", Icons.Filled.VideoLibrary)
+                    else EmptyState("No images found", Icons.Filled.Image)
                 }
-                galleryState.selectedTab == 1 -> {
-                    if (galleryState.videoFolders.isEmpty()) {
-                        EmptyState("No videos found", Icons.Filled.VideoLibrary)
-                    } else {
-                        FolderList(
-                            folders = galleryState.videoFolders,
-                            selectedItems = galleryState.selectedItems,
-                            isSelectionMode = galleryState.isSelectionMode,
-                            onFolderToggle = { viewModel.toggleGalleryFolderExpanded(it) },
-                            onItemClick = { folder, item ->
-                                if (galleryState.isSelectionMode) {
-                                    viewModel.toggleGalleryItemSelection(item.path)
-                                } else {
-                                    val videos = folder.items.map { it.path }
-                                    val index = videos.indexOf(item.path).coerceAtLeast(0)
-                                    onOpenVideo(videos, index)
-                                }
-                            },
-                            onItemLongClick = { viewModel.toggleGalleryItemSelection(it.path) },
-                            showPlayIcon = true
-                        )
-                    }
-                }
+                else -> FolderList(
+                    folders = folders,
+                    selectedItems = galleryState.selectedItems,
+                    isSelectionMode = galleryState.isSelectionMode,
+                    onFolderToggle = { viewModel.toggleGalleryFolderExpanded(it) },
+                    onItemClick = { folder, item ->
+                        when {
+                            picker != null -> picker.select(item.path, item.mimeType)
+                            galleryState.isSelectionMode -> viewModel.toggleGalleryItemSelection(item.path)
+                            else -> {
+                                val paths = folder.items.map { it.path }
+                                val index = paths.indexOf(item.path).coerceAtLeast(0)
+                                if (showVideos) onOpenVideo(paths, index) else onOpenImage(paths, index)
+                            }
+                        }
+                    },
+                    onItemLongClick = { if (picker == null) viewModel.toggleGalleryItemSelection(it.path) },
+                    showPlayIcon = showVideos
+                )
             }
         }
 
@@ -428,5 +428,13 @@ private fun MediaGridItem(
                 )
             }
         }
+    }
+}
+
+private fun List<GalleryFolder>.filteredFor(picker: Picker?): List<GalleryFolder> {
+    if (picker == null) return this
+    return mapNotNull { folder ->
+        val items = folder.items.filter { picker.types.accepts(it.mimeType) }
+        if (items.isEmpty()) null else folder.copy(items = items)
     }
 }

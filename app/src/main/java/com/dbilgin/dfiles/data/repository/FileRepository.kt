@@ -1,6 +1,7 @@
 package com.dbilgin.dfiles.data.repository
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
@@ -72,7 +73,7 @@ class FileRepository(private val context: Context) {
             val storageVolumes = storageManager.storageVolumes
             
             for (volume in storageVolumes) {
-                if (!volume.isPrimary && volume.isRemovable) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !volume.isPrimary && volume.isRemovable) {
                     val path = volume.directory
                     if (path != null && path.exists()) {
                         val stat = StatFs(path.absolutePath)
