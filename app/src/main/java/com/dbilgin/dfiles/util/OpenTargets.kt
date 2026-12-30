@@ -37,7 +37,10 @@ internal fun Context.fileUri(item: FileItem): Uri {
 }
 
 private fun aliases(type: String): List<String> = when (type) {
-    "text/calendar" -> listOf("application/ics")
+    "text/calendar" -> listOf("application/ics", "application/ical", "text/x-vcalendar")
+    "application/ics", "application/ical", "text/x-vcalendar" -> listOf("text/calendar")
+    "application/pdf" -> listOf("application/x-pdf")
+    "application/x-pdf" -> listOf("application/pdf")
     "text/x-vcard" -> listOf("text/vcard")
     "application/rtf" -> listOf("text/rtf")
     "text/csv" -> listOf("text/comma-separated-values", "application/csv")
@@ -48,7 +51,7 @@ private fun aliases(type: String): List<String> = when (type) {
 }
 
 /** One row per app. Prefer its exact file handler over aliases and generic activities. */
-fun Context.openTargets(uri: Uri, mimeType: String): List<OpenTarget> {
+fun Context.openTargets(uri: Uri, mimeType: String, includeAllApps: Boolean): List<OpenTarget> {
     val pm = packageManager
     val targets = linkedMapOf<String, OpenTarget>()
 
@@ -61,13 +64,29 @@ fun Context.openTargets(uri: Uri, mimeType: String): List<OpenTarget> {
         targets[pkg] = OpenTarget(label, ComponentName(pkg, activity.name), type, suggested)
     }
 
-    val types = listOf(mimeType) + aliases(mimeType)
-    for (type in types) {
-        pm.queryIntentActivities(viewIntent(uri, type), PackageManager.MATCH_DEFAULT_ONLY)
-            .forEach { add(it, type, type != FileMimeTypes.BINARY) }
-    }
-    // Query without restricting the extension. Ignore Android database row handlers.
     val flags = PackageManager.MATCH_DEFAULT_ONLY or PackageManager.GET_RESOLVED_FILTER
+    val types = listOf(mimeType) + aliases(mimeType)
+    // An ACTION_VIEW match can also be a catch-all file manager. Only suggest
+    // declared handlers for this format, then allow media and plain-text viewers.
+    val matches = types.flatMap { type ->
+        pm.queryIntentActivities(viewIntent(uri, type), flags).map { it to type }
+    }
+    for ((info, type) in matches) {
+        if (type != FileMimeTypes.BINARY && type != "*/*" &&
+            info.filter?.typesIterator()?.asSequence()?.any { it.equals(type, ignoreCase = true) } == true
+        ) add(info, type, true)
+    }
+    val family = mimeType.substringBefore('/')
+    if (family in setOf("image", "audio", "video") || mimeType == "text/plain") {
+        for ((info, type) in matches) {
+            val filters = info.filter?.typesIterator()?.asSequence().orEmpty()
+            if (filters.any { it == family || it == "$family/*" }) add(info, type, true)
+        }
+    }
+    if (!includeAllApps) return targets.values.sortedBy { it.label.lowercase() }
+
+    for ((info, type) in matches) add(info, type, false)
+    // Query without restricting the extension. Ignore Android database row handlers.
     pm.queryIntentActivities(viewIntent(uri, "*/*"), flags).forEach { info ->
         val filters = info.filter?.typesIterator()?.asSequence().orEmpty()
         if (filters.any { !it.startsWith("vnd.android.cursor") }) add(info, "*/*", false)

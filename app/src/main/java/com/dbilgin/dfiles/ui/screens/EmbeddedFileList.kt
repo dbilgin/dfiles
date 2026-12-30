@@ -49,11 +49,11 @@ fun EmbeddedFileList(
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showNewFileDialog by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
-    var openWith by remember { mutableStateOf<FileItem?>(null) }
+    var suggestedApps by remember { mutableStateOf<FileItem?>(null) }
 
     fun openItem(item: FileItem) {
         handleFileOpen(item, viewModel, context, onOpenImage, onOpenVideo, picker) {
-            openWith = it
+            suggestedApps = it
         }
     }
 
@@ -291,7 +291,7 @@ fun EmbeddedFileList(
         )
     }
 
-    openWith?.let { OpenWithSheet(it) { openWith = null } }
+    suggestedApps?.let { SuggestedAppsSheet(it) { suggestedApps = null } }
 }
 
 private fun handleFileOpen(
@@ -301,7 +301,7 @@ private fun handleFileOpen(
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
     picker: Picker?,
-    onOpenWith: (FileItem) -> Unit
+    onSuggestApps: (FileItem) -> Unit
 ) {
     if (picker != null && !fileItem.isDirectory) {
         picker.select(fileItem.path, fileItem.mimeType)
@@ -336,7 +336,7 @@ private fun handleFileOpen(
             FileUtils.installApk(context, File(fileItem.path))
         }
         else -> {
-            onOpenWith(fileItem)
+            onSuggestApps(fileItem)
         }
     }
 }

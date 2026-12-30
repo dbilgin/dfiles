@@ -24,6 +24,8 @@ class SelectionMenuTest {
         directory = java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "selection").toFile()
         File(directory, "alpha.txt").createNewFile()
         File(directory, "beta.txt").createNewFile()
+        File(directory, "meeting.ics").createNewFile()
+        File(directory, "sample.PDF").createNewFile()
         compose.setContent {
             DfilesTheme {
                 model = viewModel()
@@ -71,10 +73,49 @@ class SelectionMenuTest {
         compose.onNodeWithText("1 selected").assertDoesNotExist()
     }
 
-    @Test fun quickOpenLaunchesDocumentChooser() {
+    private fun assertSuggestions(mimeType: String) {
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("Suggested apps").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Suggested apps").assertIsDisplayed()
+        compose.onNodeWithText(mimeType, substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Open with").assertHasClickAction()
+        compose.onNodeWithText("Search apps").assertDoesNotExist()
+        compose.onNodeWithText("Other apps").assertDoesNotExist()
+    }
+
+    @Test fun quickOpenShowsSuggestionsBeforeSearch() {
         compose.onNodeWithText("Open").performClick()
-        compose.onNodeWithText("Open with").assertIsDisplayed()
+        assertSuggestions("text/plain")
         compose.onNodeWithText("1 selected").assertDoesNotExist()
+        compose.onNodeWithText("Open with").performClick()
+        compose.onNodeWithText("Search apps").assertIsDisplayed()
+        compose.onNodeWithText("text/plain", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back to suggested apps").performClick()
+        assertSuggestions("text/plain")
+    }
+
+    @Test fun calendarTapShowsSuggestionsAndFileType() {
+        compose.onNodeWithContentDescription("Clear selection").performClick()
+        compose.onNodeWithText("meeting.ics").performClick()
+        assertSuggestions("text/calendar")
+    }
+
+    @Test fun pdfTapShowsSuggestionsAndFileType() {
+        compose.onNodeWithContentDescription("Clear selection").performClick()
+        compose.onNodeWithText("sample.PDF").performClick()
+        assertSuggestions("application/pdf")
+    }
+
+    @Test fun explicitOpenWithBypassesSuggestions() {
+        compose.onNodeWithText("More").performClick()
+        compose.onNodeWithText("Open with").performClick()
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("Search apps").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Search apps").assertIsDisplayed()
+        compose.onNodeWithText("text/plain", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Suggested apps").assertDoesNotExist()
     }
 
     @Test fun batchActionsApplyToAllSelectedItems() {

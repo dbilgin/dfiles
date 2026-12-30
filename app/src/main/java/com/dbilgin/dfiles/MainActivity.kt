@@ -29,7 +29,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.dbilgin.dfiles.ui.components.OpenWithSheet
+import com.dbilgin.dfiles.ui.components.SuggestedAppsSheet
 import com.dbilgin.dfiles.ui.screens.ImageViewerScreen
 import com.dbilgin.dfiles.ui.screens.MainScreen
 import com.dbilgin.dfiles.ui.screens.MainTab
@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
             when (val file = result ?: return) {
                 is IncomingFile.Local -> file.file
                 is IncomingFile.Shared -> {
-                    OpenWithSheet(file.name, file.mime, { uri }, ::finish)
+                    SuggestedAppsSheet(file.name, file.mime, uri, ::finish)
                     return
                 }
                 IncomingFile.Unavailable -> {
