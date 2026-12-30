@@ -1,6 +1,8 @@
 package com.dbilgin.dfiles.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -321,6 +323,7 @@ fun FileActionsSheet(
     fileItem: FileItem,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
+    onOpenWith: () -> Unit,
     onRename: () -> Unit,
     onCopy: () -> Unit,
     onCut: () -> Unit,
@@ -330,11 +333,13 @@ fun FileActionsSheet(
     onSelect: (() -> Unit)? = null
 ) {
     ModalBottomSheet(
-        onDismissRequest = onDismiss
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 32.dp)
         ) {
             Text(
@@ -360,6 +365,14 @@ fun FileActionsSheet(
                 modifier = Modifier.clickable { onOpen(); onDismiss() }
             )
             
+            if (!fileItem.isDirectory) {
+                ListItem(
+                    headlineContent = { Text("Open with") },
+                    leadingContent = { Icon(Icons.Filled.Apps, contentDescription = null) },
+                    modifier = Modifier.clickable { onOpenWith(); onDismiss() }
+                )
+            }
+
             ListItem(
                 headlineContent = { Text("Rename") },
                 leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null) },

@@ -5,6 +5,7 @@ A simple, offline file manager and gallery app for Android built with Kotlin and
 ## Features
 
 - **File Management**: Browse, copy, cut, paste, rename, delete, and share files and folders
+- **Open with**: Tap a document for suggested apps, or long-press any file and choose **Open with**. Search by app name or package to try other installed apps. The selected app must support opening the file.
 - **Batch Operations**: Multi-select files for bulk operations (delete, share, move)
 - **Gallery**: Categorized view of images and videos grouped by folder with expandable sections
 - **Media Viewing**:

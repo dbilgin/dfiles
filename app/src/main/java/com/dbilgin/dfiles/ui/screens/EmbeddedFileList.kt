@@ -61,8 +61,20 @@ fun EmbeddedFileList(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
     var showDetailsDialog by remember { mutableStateOf<FileItem?>(null) }
+    var openWith by remember { mutableStateOf<FileItem?>(null) }
     var showActionsSheet by remember { mutableStateOf<FileItem?>(null) }
     var fileToDelete by remember { mutableStateOf<FileItem?>(null) }
+
+    fun openItem(item: FileItem) {
+        handleFileOpen(item, viewModel, context, onOpenImage, onOpenVideo, pickerType, onPickFile) {
+            openWith = it
+        }
+    }
+
+    fun onItemClick(item: FileItem) {
+        if (selectionState.isSelectionMode) viewModel.toggleFileSelection(item.path)
+        else openItem(item)
+    }
 
     // Handle system back button
     val backHandlerEnabled = selectionState.isSelectionMode || searchState.isSearching ||
@@ -179,7 +191,7 @@ fun EmbeddedFileList(
                                     isSelected = selectionState.selectedFiles.contains(fileItem.path),
                                     isSelectionMode = selectionState.isSelectionMode,
                                     onClick = {
-                                        handleFileClick(fileItem, selectionState.isSelectionMode, viewModel, context, onOpenImage, onOpenVideo, pickerType, onPickFile)
+                                        onItemClick(fileItem)
                                     },
                                     onLongClick = {
                                         // Long press shows action sheet (which includes info/details)
@@ -203,7 +215,7 @@ fun EmbeddedFileList(
                                     isSelected = selectionState.selectedFiles.contains(fileItem.path),
                                     isSelectionMode = selectionState.isSelectionMode,
                                     onClick = {
-                                        handleFileClick(fileItem, selectionState.isSelectionMode, viewModel, context, onOpenImage, onOpenVideo, pickerType, onPickFile)
+                                        onItemClick(fileItem)
                                     },
                                     onLongClick = {
                                         // Long press shows action sheet (which includes info/details)
@@ -310,11 +322,14 @@ fun EmbeddedFileList(
         FileDetailsDialog(fileItem = fileItem, onDismiss = { showDetailsDialog = null })
     }
 
+    openWith?.let { OpenWithSheet(it) { openWith = null } }
+
     showActionsSheet?.let { fileItem ->
         FileActionsSheet(
             fileItem = fileItem,
             onDismiss = { showActionsSheet = null },
-            onOpen = { handleFileOpen(fileItem, viewModel, context, onOpenImage, onOpenVideo, pickerType, onPickFile) },
+            onOpen = { openItem(fileItem) },
+            onOpenWith = { openWith = fileItem },
             onRename = { showRenameDialog = fileItem },
             onCopy = { viewModel.copyToClipboard(listOf(fileItem)) },
             onCut = { viewModel.cutToClipboard(listOf(fileItem)) },
@@ -329,60 +344,6 @@ fun EmbeddedFileList(
     }
 }
 
-private fun handleFileClick(
-    fileItem: FileItem,
-    isSelectionMode: Boolean,
-    viewModel: FileViewModel,
-    context: android.content.Context,
-    onOpenImage: (images: List<String>, index: Int) -> Unit,
-    onOpenVideo: (videos: List<String>, index: Int) -> Unit,
-    pickerType: String? = null,
-    onPickFile: ((path: String, mimeType: String) -> Unit)? = null
-) {
-    if (onPickFile != null && !fileItem.isDirectory && fileMatchesPickerType(fileItem, pickerType)) {
-        onPickFile(fileItem.path, fileItem.mimeType)
-        return
-    }
-    if (isSelectionMode) {
-        viewModel.toggleFileSelection(fileItem.path)
-    } else {
-        when {
-            fileItem.isDirectory -> {
-                // Navigate to folder
-                viewModel.loadFiles(fileItem.path)
-            }
-            fileItem.isImage -> {
-                // Get all images in the same folder for swiping
-                val parentFile = File(fileItem.path).parentFile
-                val imagesInFolder = parentFile?.listFiles()
-                    ?.filter { it.isFile && FileItem.fromFile(it).isImage }
-                    ?.sortedBy { it.name }
-                    ?.map { it.absolutePath }
-                    ?: listOf(fileItem.path)
-                val index = imagesInFolder.indexOf(fileItem.path).coerceAtLeast(0)
-                onOpenImage(imagesInFolder, index)
-            }
-            fileItem.isVideo -> {
-                // Get all videos in the same folder for swiping
-                val parentFile = File(fileItem.path).parentFile
-                val videosInFolder = parentFile?.listFiles()
-                    ?.filter { it.isFile && FileItem.fromFile(it).isVideo }
-                    ?.sortedBy { it.name }
-                    ?.map { it.absolutePath }
-                    ?: listOf(fileItem.path)
-                val index = videosInFolder.indexOf(fileItem.path).coerceAtLeast(0)
-                onOpenVideo(videosInFolder, index)
-            }
-            fileItem.isApk -> {
-                FileUtils.installApk(context, File(fileItem.path))
-            }
-            else -> {
-                FileUtils.openFile(context, fileItem)
-            }
-        }
-    }
-}
-
 private fun handleFileOpen(
     fileItem: FileItem,
     viewModel: FileViewModel,
@@ -390,7 +351,8 @@ private fun handleFileOpen(
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
     pickerType: String? = null,
-    onPickFile: ((path: String, mimeType: String) -> Unit)? = null
+    onPickFile: ((path: String, mimeType: String) -> Unit)?,
+    onOpenWith: (FileItem) -> Unit
 ) {
     if (onPickFile != null && !fileItem.isDirectory && fileMatchesPickerType(fileItem, pickerType)) {
         onPickFile(fileItem.path, fileItem.mimeType)
@@ -400,21 +362,21 @@ private fun handleFileOpen(
         fileItem.isDirectory -> {
             viewModel.loadFiles(fileItem.path)
         }
-        fileItem.isImage -> {
+        fileItem.canPreviewImage -> {
             val parentFile = File(fileItem.path).parentFile
             val imagesInFolder = parentFile?.listFiles()
-                ?.filter { it.isFile && FileItem.fromFile(it).isImage }
+                ?.filter { it.isFile && FileItem.fromFile(it).canPreviewImage }
                 ?.sortedBy { it.name }
                 ?.map { it.absolutePath }
                 ?: listOf(fileItem.path)
             val index = imagesInFolder.indexOf(fileItem.path).coerceAtLeast(0)
             onOpenImage(imagesInFolder, index)
         }
-        fileItem.isVideo -> {
+        fileItem.canPreviewVideo -> {
             // Get all videos in the same folder for swiping
             val parentFile = File(fileItem.path).parentFile
             val videosInFolder = parentFile?.listFiles()
-                ?.filter { it.isFile && FileItem.fromFile(it).isVideo }
+                ?.filter { it.isFile && FileItem.fromFile(it).canPreviewVideo }
                 ?.sortedBy { it.name }
                 ?.map { it.absolutePath }
                 ?: listOf(fileItem.path)
@@ -425,7 +387,7 @@ private fun handleFileOpen(
             FileUtils.installApk(context, File(fileItem.path))
         }
         else -> {
-            FileUtils.openFile(context, fileItem)
+            onOpenWith(fileItem)
         }
     }
 }

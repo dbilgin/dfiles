@@ -1,5 +1,6 @@
 package com.dbilgin.dfiles.data.model
 
+import com.dbilgin.dfiles.util.FileMimeTypes
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -20,6 +21,21 @@ data class FileItem(
     val isVideo: Boolean
         get() = mimeType.startsWith("video/")
     
+    // A type recognized by Android may still need a specialized external viewer.
+    val canPreviewImage: Boolean
+        get() = when (mimeType) {
+            "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
+            "image/heic", "image/heif", "image/avif" -> true
+            else -> false
+        }
+
+    val canPreviewVideo: Boolean
+        get() = when (mimeType) {
+            "video/mp4", "video/webm", "video/3gpp", "video/x-matroska",
+            "video/x-msvideo", "video/quicktime", "video/x-ms-wmv", "video/x-flv" -> true
+            else -> false
+        }
+
     val isAudio: Boolean
         get() = mimeType.startsWith("audio/")
     
@@ -61,81 +77,8 @@ data class FileItem(
                 size = if (file.isDirectory) 0 else file.length(),
                 lastModified = file.lastModified(),
                 extension = extension,
-                mimeType = getMimeType(extension)
+                mimeType = FileMimeTypes.resolve(extension)
             )
-        }
-
-        private fun getMimeType(extension: String): String {
-            return when (extension.lowercase()) {
-                // Images
-                "jpg", "jpeg" -> "image/jpeg"
-                "png" -> "image/png"
-                "gif" -> "image/gif"
-                "webp" -> "image/webp"
-                "bmp" -> "image/bmp"
-                "svg" -> "image/svg+xml"
-                "ico" -> "image/x-icon"
-                
-                // Videos
-                "mp4" -> "video/mp4"
-                "mkv" -> "video/x-matroska"
-                "avi" -> "video/x-msvideo"
-                "mov" -> "video/quicktime"
-                "wmv" -> "video/x-ms-wmv"
-                "flv" -> "video/x-flv"
-                "webm" -> "video/webm"
-                "3gp" -> "video/3gpp"
-                
-                // Audio
-                "mp3" -> "audio/mpeg"
-                "wav" -> "audio/wav"
-                "ogg" -> "audio/ogg"
-                "flac" -> "audio/flac"
-                "aac" -> "audio/aac"
-                "m4a" -> "audio/mp4"
-                "wma" -> "audio/x-ms-wma"
-                
-                // Documents
-                "pdf" -> "application/pdf"
-                "doc" -> "application/msword"
-                "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                "xls" -> "application/vnd.ms-excel"
-                "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                "ppt" -> "application/vnd.ms-powerpoint"
-                "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                "odt" -> "application/vnd.oasis.opendocument.text"
-                "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
-                "odp" -> "application/vnd.oasis.opendocument.presentation"
-                
-                // Text
-                "txt" -> "text/plain"
-                "html", "htm" -> "text/html"
-                "css" -> "text/css"
-                "js" -> "text/javascript"
-                "json" -> "application/json"
-                "xml" -> "text/xml"
-                "md" -> "text/markdown"
-                "csv" -> "text/csv"
-                
-                // Code
-                "kt" -> "text/x-kotlin"
-                "java" -> "text/x-java"
-                "py" -> "text/x-python"
-                "c", "cpp", "h" -> "text/x-c"
-                "sh" -> "application/x-sh"
-                
-                // Archives
-                "zip" -> "application/zip"
-                "rar" -> "application/x-rar-compressed"
-                "7z" -> "application/x-7z-compressed"
-                "tar" -> "application/x-tar"
-                "gz" -> "application/gzip"
-                
-                // Android
-                "apk" -> "application/vnd.android.package-archive"
-                
-                else -> "application/octet-stream"
-            }
         }
     }
 }

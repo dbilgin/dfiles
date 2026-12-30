@@ -407,7 +407,7 @@ class FileRepository(private val context: Context) {
                 findMediaFiles(file, results, isImage, isVideo)
             } else {
                 val item = FileItem.fromFile(file)
-                if ((isImage && item.isImage) || (isVideo && item.isVideo)) {
+                if ((isImage && item.canPreviewImage) || (isVideo && item.canPreviewVideo)) {
                     results.add(item)
                 }
             }

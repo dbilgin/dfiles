@@ -92,7 +92,7 @@
 
         <!-- FileProvider for sharing files and APK installation -->
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".util.DfilesProvider"
             android:authorities="com.dbilgin.dfiles.provider"
             android:exported="false"
             android:grantUriPermissions="true">

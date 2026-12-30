@@ -1,7 +1,5 @@
 package com.dbilgin.dfiles.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import android.view.ViewGroup
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
@@ -24,6 +22,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import com.dbilgin.dfiles.data.model.FileItem
+import com.dbilgin.dfiles.ui.components.OpenWithSheet
+import com.dbilgin.dfiles.util.FileUtils
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -49,6 +50,9 @@ fun VideoPlayerScreen(
     val currentVideo = videos.getOrNull(pagerState.currentPage)
     val currentFile = currentVideo?.let { File(it) }
     
+    var openWith by remember { mutableStateOf<FileItem?>(null) }
+    openWith?.let { OpenWithSheet(it) { openWith = null } }
+
     // Handle hardware back button
     BackHandler {
         onNavigateBack()
@@ -110,10 +114,10 @@ fun VideoPlayerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { shareVideo(context, currentFile) }) {
+                    IconButton(onClick = { FileUtils.shareFile(context, FileItem.fromFile(currentFile)) }) {
                         Icon(Icons.Filled.Share, "Share", tint = Color.White)
                     }
-                    IconButton(onClick = { openVideoWithExternalApp(context, currentFile) }) {
+                    IconButton(onClick = { openWith = FileItem.fromFile(currentFile) }) {
                         Icon(Icons.Filled.OpenInNew, "Open with", tint = Color.White)
                     }
                     if (onDelete != null) {
@@ -264,41 +268,6 @@ private fun VideoPlayer(
                 }
             }
         }
-    }
-}
-
-private fun shareVideo(context: android.content.Context, file: File) {
-    try {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "com.dbilgin.dfiles.provider",
-            file
-        )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "video/*"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Share"))
-    } catch (e: Exception) {
-        e.printStackTrace()
-    }
-}
-
-private fun openVideoWithExternalApp(context: android.content.Context, file: File) {
-    try {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "com.dbilgin.dfiles.provider",
-            file
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "video/*")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Open with"))
-    } catch (e: Exception) {
-        e.printStackTrace()
     }
 }
 
