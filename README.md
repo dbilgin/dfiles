@@ -66,17 +66,19 @@ adb shell am instrument -w -e treeFixture true -e class com.dbilgin.dfiles.Conne
 Tap **Choose folder** or the storage icon beside **Images** and **Videos**. Select internal
 storage, an authorized Android folder (such as Nextcloud), or a saved SFTP server. Tap a
 folder to browse deeper, use its check mark to select it directly, or tap **Use this folder**.
-Only photos and videos directly in the selected folder appear. Hidden files are skipped.
+Internal Storage shows the chosen folder and its subalbums from Android's media index.
+Connected storage shows only the chosen folder's direct children. Hidden files are skipped.
 
-Gallery remembers a separate folder per location across restarts. Tap a location to reopen
-its saved folder or use the folder icon to change it. Gallery starts on internal storage.
+Normal launches open Files. Gallery remembers a separate folder per location across restarts.
+Tap a location to reopen its saved folder or use the folder icon to change it.
+Gallery starts on internal storage.
 **All storage** combines your chosen phone folder with the folders enabled under
 **Settings → Include in Gallery**. Turning a source off clears cached media and keeps the
 folder choice. Disconnecting the source removes its choice.
 
-Gallery counts images and videos in one background pass over the chosen folder's directory
-listing. A spinner replaces the count until the total is known. Each tab can show its first
-40 items while counting continues. The tabs reveal additional batches of 40 independently
+Gallery counts images and videos in the background using metadata. A spinner replaces
+the count until the total is known. Each tab can show its first 40 items
+while counting continues. The tabs reveal additional batches of 40 independently
 as you scroll, with newer items first within each batch. Only visible tiles request previews.
 Offline folders label their cached item counts separately.
 

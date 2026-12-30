@@ -198,7 +198,8 @@ private fun GalleryFolderPicker(
                         }
                     }
                 }
-                Text("Only photos and videos directly in this folder will appear.",
+                Text(if (root == LOCAL_STORAGE) "Includes indexed albums in subfolders."
+                    else "Only photos and videos directly in this folder will appear.",
                     Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
             }
         },

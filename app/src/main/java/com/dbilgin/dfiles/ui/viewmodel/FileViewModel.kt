@@ -588,9 +588,10 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         val cached: Boolean = false
     )
 
-    // Totals come from the complete direct-child listing, independent of the number
+    // Totals come from the complete media listing, independent of the number
     // of grid tiles revealed so far. The first page of either type can appear early.
     internal suspend fun scanGallery(source: String, sources: List<GallerySource>) {
+        val revision = galleryState.value.revision
         val listings = sources.associate { it.root to emptyList<FileItem>() }.toMutableMap()
         val online = mutableSetOf<String>()
         val errors = mutableMapOf<String, String>()
@@ -618,6 +619,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                     .map { (path, items) ->
                         val root = path.connectedRoot()
                         val label = when {
+                            root == null && path == getInternalStoragePath() -> "Internal Storage"
                             root == null -> File(path).name.ifEmpty { "Root" }
                             root == path -> names[root].orEmpty()
                             root.startsWith("saf://") -> TreePath.name(path)
@@ -632,6 +634,8 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                 albums(false) to albums(true)
             }
             _galleryState.update { current ->
+                // A late result from a previous location must not replace the new albums.
+                if (current.revision != revision) return@update current
                 fun List<GalleryFolder>.restore(old: List<GalleryFolder>): List<GalleryFolder> {
                     val previous = old.associateBy { it.path }
                     return map { album ->
@@ -670,7 +674,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                 if (cached.isNotEmpty()) send(Listing(root, cached, cached = true))
                 val files = try {
                     remote.volume(folder).use { volume ->
-                        readGalleryListing(folder, volume) { first ->
+                        readGalleryListing(folder, volume, getApplication<Application>().contentResolver) { first ->
                             // Don't shrink a cached gallery to a partial live listing.
                             if (cached.isEmpty()) trySend(Listing(root, first))
                         }

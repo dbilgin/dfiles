@@ -29,7 +29,6 @@ fun MainScreen(
     onNavigateToFolder: (String) -> Unit,
     onOpenImage: (images: List<String>, index: Int) -> Unit,
     onOpenVideo: (videos: List<String>, index: Int) -> Unit,
-    onTabSelected: (MainTab) -> Unit,
     picker: Picker? = null
 ) {
     // Use initialTab as key to ensure tab resets when route changes
@@ -38,11 +37,6 @@ fun MainScreen(
     
     val fileListState by viewModel.fileListState.collectAsState()
     
-    fun selectTab(tab: MainTab) {
-        selectedTab = tab
-        if (picker == null && tab != MainTab.SETTINGS) onTabSelected(tab)
-    }
-
     LaunchedEffect(Unit) {
         if (fileListState.currentPath.isEmpty()) {
             viewModel.loadFiles(viewModel.getInternalStoragePath())
@@ -58,13 +52,13 @@ fun MainScreen(
                     icon = { Icon(Icons.Filled.Folder, contentDescription = "Files") },
                     label = { Text("Files") },
                     selected = selectedTab == MainTab.FILES,
-                    onClick = { selectTab(MainTab.FILES) }
+                    onClick = { selectedTab = MainTab.FILES }
                 )
                 NavigationBarItem(
                     icon = { Icon(Icons.Filled.Photo, contentDescription = "Gallery") },
                     label = { Text("Gallery") },
                     selected = selectedTab == MainTab.GALLERY,
-                    onClick = { selectTab(MainTab.GALLERY) }
+                    onClick = { selectedTab = MainTab.GALLERY }
                 )
                 if (picker == null) NavigationBarItem(
                     icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
@@ -83,7 +77,7 @@ fun MainScreen(
         editing = true
     }
     val openFolder: (ConnectedFolder) -> Unit = {
-        selectTab(MainTab.FILES)
+        selectedTab = MainTab.FILES
         viewModel.loadFiles(it.root)
     }
     val connect = rememberFolderPicker(viewModel, openFolder)
@@ -93,7 +87,7 @@ fun MainScreen(
     }
     if (editing) ServerEditor(existing, viewModel, { editing = false }) {
         editing = false
-        selectTab(MainTab.FILES)
+        selectedTab = MainTab.FILES
         viewModel.loadFiles(it.root)
     }
 

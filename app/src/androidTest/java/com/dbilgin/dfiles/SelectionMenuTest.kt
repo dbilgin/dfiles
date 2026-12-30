@@ -35,7 +35,6 @@ class SelectionMenuTest {
                 androidx.compose.runtime.LaunchedEffect(model) { model.loadFiles(directory.path) }
                 if (model.fileListState.collectAsState().value.currentPath.isNotEmpty()) MainScreen(
                     viewModel = model,
-                    onTabSelected = {},
                     onNavigateToFolder = {},
                     onOpenImage = { _, _ -> },
                     onOpenVideo = { _, _ -> }

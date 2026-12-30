@@ -3,6 +3,7 @@ package com.dbilgin.dfiles
 import android.app.Application
 import android.database.ContentObserver
 import android.graphics.Bitmap
+import android.media.MediaScannerConnection
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.dbilgin.dfiles.data.storage.ALL_STORAGE
@@ -28,6 +29,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Optional test on a disposable emulator with a folder granted through the system picker. */
 class ConnectedStorageTest {
@@ -60,6 +63,58 @@ class ConnectedStorageTest {
         assertEquals(1, count)
         assertTrue(initial.isClosed)
         assertEquals(2, requests)
+    }
+
+    @Test fun returningFromConnectedStorageRestoresIndexedAlbumsWithinChosenFolder() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("treeFixture") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val owner = ViewModelStore()
+        val model = ViewModelProvider(owner, ViewModelProvider.AndroidViewModelFactory(app))[FileViewModel::class.java]
+        val library = model.remote.library
+        val saved = library.folder(LOCAL_STORAGE)
+        val connected = model.remote.trees.apply { refresh() }.folders.value.single {
+            it.uri.authority == "com.android.externalstorage.documents" &&
+                DocumentsContract.getTreeDocumentId(it.uri) == "primary:Documents/CloudDemo"
+        }
+        val root = connected.root
+        val wasIncluded = library.isIncluded(root)
+        val parent = File(model.getInternalStoragePath(), "Pictures/test-${UUID.randomUUID()}")
+        val album = File(parent, "Chosen/Camera")
+        val image = File(album, "photo.png")
+        val sibling = File(parent, "Chosen-other/Camera/photo.png")
+        val paths = arrayOf(image.path, sibling.path)
+        fun index() {
+            val scanned = CountDownLatch(paths.size)
+            MediaScannerConnection.scanFile(app, paths, null) { _, _ -> scanned.countDown() }
+            assertTrue(scanned.await(10, TimeUnit.SECONDS))
+        }
+        try {
+            for (file in listOf(image, sibling)) {
+                assertTrue(file.parentFile!!.mkdirs())
+                file.outputStream().use {
+                    assertTrue(Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+                        .compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
+            index()
+            model.chooseGalleryFolder(LOCAL_STORAGE, album.parent!!)
+            model.selectGallery(root)
+            model.scanGallery(root, listOf(GallerySource(root, connected.title, true, root)))
+            model.selectGallery(LOCAL_STORAGE)
+            val chosen = GalleryLibrary(app, this).folder(LOCAL_STORAGE)
+            assertEquals(album.parent, chosen)
+            model.scanGallery(LOCAL_STORAGE, listOf(GallerySource(LOCAL_STORAGE, "Phone", true, chosen)))
+            val state = model.galleryState.value
+            assertFalse(state.isLoading)
+            assertEquals(setOf(LOCAL_STORAGE), state.online)
+            assertEquals(image.path, state.imageFolders.single().items.single().path)
+        } finally {
+            library.choose(LOCAL_STORAGE, saved)
+            model.includeInGallery(root, wasIncluded)
+            owner.clear()
+            parent.deleteRecursively()
+            index()
+        }
     }
 
     @Test fun galleryScansOnlyIncludedTreesAndCombinesOverlappingMediaOnce() = runBlocking {

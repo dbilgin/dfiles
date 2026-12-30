@@ -273,7 +273,7 @@ class SftpTest {
         compose.setContent {
             DfilesTheme {
                 model = viewModel()
-                MainScreen(model, onTabSelected = {}, onNavigateToFolder = {}, onOpenImage = { _, _ -> },
+                MainScreen(model, onNavigateToFolder = {}, onOpenImage = { _, _ -> },
                     onOpenVideo = { _, _ -> })
             }
         }

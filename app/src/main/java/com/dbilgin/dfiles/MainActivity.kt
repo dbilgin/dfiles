@@ -59,7 +59,11 @@ class MainActivity : ComponentActivity() {
             DfilesTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     request?.let { incoming ->
-                        key(requestNumber, incoming.action, incoming.data, incoming.type, incoming.categories) {
+                        // A launcher task restored after process death starts at Files.
+                        // Within the same process, retain navigation across configuration changes.
+                        val session = if (incoming.action == Intent.ACTION_MAIN &&
+                            incoming.hasCategory(Intent.CATEGORY_LAUNCHER)) Process.getStartElapsedRealtime() else 0L
+                        key(session, requestNumber, incoming.action, incoming.data, incoming.type, incoming.categories) {
                             HandleRequest(incoming)
                         }
                     }
@@ -125,7 +129,6 @@ class MainActivity : ComponentActivity() {
                 }, ::finish)
             } else null
         }
-        val prefs = remember { getSharedPreferences("navigation", MODE_PRIVATE) }
         val start = remember(incoming, picker) {
             val launch = incoming.selector ?: incoming
             when {
@@ -133,9 +136,6 @@ class MainActivity : ComponentActivity() {
                 incoming.action == Intent.ACTION_VIEW -> MainTab.FILES
                 launch.action == "com.dbilgin.dfiles.SHOW_GALLERY" ||
                     launch.hasCategory(Intent.CATEGORY_APP_GALLERY) -> MainTab.GALLERY
-                launch.action == "com.dbilgin.dfiles.SHOW_FILES" ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && launch.hasCategory(Intent.CATEGORY_APP_FILES)) -> MainTab.FILES
-                prefs.getString("lastTab", null) == MainTab.GALLERY.name -> MainTab.GALLERY
                 else -> MainTab.FILES
             }
         }
@@ -144,8 +144,7 @@ class MainActivity : ComponentActivity() {
             incomingFile = target,
             pendingUri = if (incoming.action == Intent.ACTION_VIEW) uri else null,
             initialTab = start,
-            picker = picker,
-            onTabSelected = { prefs.edit().putString("lastTab", it.name).apply() }
+            picker = picker
         )
     }
 
@@ -215,8 +214,7 @@ private fun DfilesNavigation(
     incomingFile: File?,
     pendingUri: Uri?,
     initialTab: MainTab,
-    picker: Picker?,
-    onTabSelected: (MainTab) -> Unit
+    picker: Picker?
 ) {
     val navController = rememberNavController()
     val viewModel: FileViewModel = viewModel()
@@ -275,8 +273,7 @@ private fun DfilesNavigation(
                     val encodedVideos = mediaRouteArgument(videos)
                     navController.navigate("videoPlayer/$index/$encodedVideos")
                 },
-                picker = picker,
-                onTabSelected = onTabSelected
+                picker = picker
             )
         }
 
