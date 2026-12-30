@@ -1,6 +1,6 @@
 package com.dbilgin.dfiles.ui.screens
 
-import android.view.ViewGroup
+import android.media.MediaPlayer
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -14,18 +14,28 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.ui.components.OpenWithSheet
 import com.dbilgin.dfiles.util.FileUtils
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -41,12 +51,9 @@ fun VideoPlayerScreen(
         pageCount = { videos.size }
     )
     
-    var showControls by remember { mutableStateOf(true) }
+    var showControls by rememberSaveable { mutableStateOf(true) }
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPosition by remember { mutableIntStateOf(0) }
-    var duration by remember { mutableIntStateOf(0) }
-    
+    val scope = rememberCoroutineScope()
     val currentVideo = videos.getOrNull(pagerState.currentPage)
     val currentFile = currentVideo?.let { File(it) }
     
@@ -58,13 +65,6 @@ fun VideoPlayerScreen(
         onNavigateBack()
     }
     
-    // Reset playing state when video changes
-    LaunchedEffect(pagerState.currentPage) {
-        isPlaying = false
-        currentPosition = 0
-        duration = 0
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -73,16 +73,20 @@ fun VideoPlayerScreen(
         // Pager for swiping between videos
         HorizontalPager(
             state = pagerState,
+            key = { videos[it] },
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val videoPath = videos[page]
             VideoPlayer(
-                videoPath = videoPath,
-                isCurrentPage = page == pagerState.currentPage,
-                onTap = { showControls = !showControls },
-                onPlayingStateChanged = { playing -> isPlaying = playing },
-                onPositionChanged = { pos -> currentPosition = pos },
-                onDurationChanged = { dur -> duration = dur }
+                videoPath = videos[page],
+                active = page == pagerState.currentPage,
+                showControls = showControls,
+                onShowControls = { showControls = it },
+                onPrevious = if (page > 0) {
+                    { scope.launch { pagerState.animateScrollToPage(page - 1) } }
+                } else null,
+                onNext = if (page < videos.lastIndex) {
+                    { scope.launch { pagerState.animateScrollToPage(page + 1) } }
+                } else null
             )
         }
 
@@ -131,33 +135,6 @@ fun VideoPlayerScreen(
                 ),
                 modifier = Modifier.align(Alignment.TopCenter)
             )
-
-            // Bottom info bar
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-                color = Color.Black.copy(alpha = 0.6f)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    if (duration > 0) {
-                        Text(
-                            text = "${formatTime(currentPosition)} / ${formatTime(duration)}",
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    Text(
-                        text = formatFileSize(currentFile.length()),
-                        color = Color.White.copy(alpha = 0.7f),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
         }
     }
 
@@ -191,83 +168,204 @@ fun VideoPlayerScreen(
 @Composable
 private fun VideoPlayer(
     videoPath: String,
-    isCurrentPage: Boolean,
-    onTap: () -> Unit,
-    onPlayingStateChanged: (Boolean) -> Unit,
-    onPositionChanged: (Int) -> Unit,
-    onDurationChanged: (Int) -> Unit
+    active: Boolean,
+    showControls: Boolean,
+    onShowControls: (Boolean) -> Unit,
+    onPrevious: (() -> Unit)?,
+    onNext: (() -> Unit)?
 ) {
-    val context = LocalContext.current
-    var videoView: VideoView? by remember { mutableStateOf(null) }
-    
-    AndroidView(
-        factory = { ctx ->
-            VideoView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                videoView = this
-                
-                val file = File(videoPath)
-                if (file.exists()) {
-                    val uri = FileProvider.getUriForFile(
-                        ctx,
-                        "com.dbilgin.dfiles.provider",
-                        file
-                    )
-                    setVideoURI(uri)
-                    
-                    setOnPreparedListener { mediaPlayer ->
-                        onDurationChanged(mediaPlayer.duration)
-                    }
-                    
-                    setOnCompletionListener {
-                        onPlayingStateChanged(false)
-                    }
-                }
+    // Each pager page owns its playback state. Preloading a neighbor must not change this timeline.
+    val file = remember(videoPath) { File(videoPath) }
+    val fileSize = remember(file) { formatFileSize(file.length()) }
+    var view by remember { mutableStateOf<VideoView?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var duration by remember { mutableIntStateOf(0) }
+    var position by rememberSaveable(videoPath) { mutableIntStateOf(0) }
+    var scrubPosition by remember { mutableStateOf<Int?>(null) }
+    var playRequested by rememberSaveable(videoPath) { mutableStateOf(true) }
+    var ended by rememberSaveable(videoPath) { mutableStateOf(false) }
+    val isActive by rememberUpdatedState(active)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var foreground by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                foreground = false
+                view?.pause()
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                foreground = true
             }
-        },
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { onTap() }
-                )
-            }
-    )
-    
-    // Handle play/pause based on current page
-    LaunchedEffect(isCurrentPage, videoPath) {
-        videoView?.let { view ->
-            if (isCurrentPage) {
-                // Auto-play when this video becomes the current page
-                if (!view.isPlaying) {
-                    view.start()
-                    onPlayingStateChanged(true)
-                }
-            } else {
-                // Pause when not the current page
-                if (view.isPlaying) {
-                    view.pause()
-                    onPlayingStateChanged(false)
-                }
-            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    val playing = active && foreground && playRequested && scrubPosition == null
+    LaunchedEffect(view, player, playing) {
+        val video = view ?: return@LaunchedEffect
+        if (!playing) {
+            video.pause()
+            return@LaunchedEffect
+        }
+        if (player == null) return@LaunchedEffect
+        video.start()
+        while (true) {
+            delay(250)
+            if (video.isPlaying) position = video.currentPosition.coerceIn(0, duration)
         }
     }
-    
-    // Update position periodically
-    LaunchedEffect(isCurrentPage) {
-        if (isCurrentPage) {
-            while (true) {
-                kotlinx.coroutines.delay(500)
-                videoView?.let {
-                    if (it.isPlaying) {
-                        onPositionChanged(it.currentPosition)
+
+    fun seekTo(target: Int) {
+        val video = view ?: return
+        if (video.duration <= 0) return
+        position = target.coerceIn(0, duration)
+        ended = position == duration
+        if (ended) playRequested = false
+        player?.seekTo(position.toLong(), MediaPlayer.SEEK_CLOSEST)
+    }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { context ->
+                VideoView(context).apply {
+                    view = this
+                    setOnPreparedListener { media ->
+                        player = media
+                        duration = media.duration.coerceAtLeast(0)
+                        if (position > 0 && duration > 0) {
+                            val resumeAt = position.coerceAtMost(duration - 1)
+                            media.seekTo(resumeAt.toLong(), MediaPlayer.SEEK_CLOSEST)
+                        }
                     }
+                    setOnCompletionListener {
+                        position = duration
+                        ended = true
+                        playRequested = false
+                        if (isActive) onShowControls(true)
+                    }
+                    setVideoURI(FileProvider.getUriForFile(context, "${context.packageName}.provider", file))
                 }
-            }
+            },
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { it.stopPlayback() }
+        )
+
+        // Receive taps above the native VideoView without stealing horizontal swipes.
+        Box(Modifier.matchParentSize().pointerInput(showControls) {
+            detectTapGestures(onTap = { onShowControls(!showControls) })
+        })
+
+        if (showControls && active) {
+            PlaybackControls(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                fileSize = fileSize,
+                duration = duration,
+                position = scrubPosition ?: position,
+                playing = playRequested,
+                ended = ended,
+                onToggle = {
+                    if (ended) seekTo(0)
+                    playRequested = !playRequested
+                },
+                onScrub = { scrubPosition = it },
+                onScrubFinished = {
+                    scrubPosition?.let { seekTo(it) }
+                    scrubPosition = null
+                },
+                onJump = { offset -> seekTo(position + offset) },
+                onPrevious = onPrevious,
+                onNext = onNext
+            )
         }
+    }
+}
+
+@Composable
+private fun PlaybackControls(
+    modifier: Modifier,
+    fileSize: String,
+    duration: Int,
+    position: Int,
+    playing: Boolean,
+    ended: Boolean,
+    onToggle: () -> Unit,
+    onScrub: (Int) -> Unit,
+    onScrubFinished: () -> Unit,
+    onJump: (Int) -> Unit,
+    onPrevious: (() -> Unit)?,
+    onNext: (() -> Unit)?
+) {
+    val ready = duration > 0
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.26f to Color.Black.copy(alpha = 0.56f),
+                    1f to Color.Black.copy(alpha = 0.9f)
+                )
+            )
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayerButton(Icons.Filled.SkipPrevious, "Previous video", onClick = onPrevious)
+            PlayerButton(Icons.Filled.Replay10, "Back 10 seconds", enabled = ready) { onJump(-10_000) }
+            FilledIconButton(
+                onClick = onToggle,
+                enabled = ready,
+                modifier = Modifier.size(60.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Color.White, contentColor = Color.Black
+                )
+            ) {
+                val (icon, label) = when {
+                    ended -> Icons.Filled.Replay to "Replay"
+                    playing -> Icons.Filled.Pause to "Pause"
+                    else -> Icons.Filled.PlayArrow to "Play"
+                }
+                Icon(icon, label, Modifier.size(36.dp))
+            }
+            PlayerButton(Icons.Filled.Forward10, "Forward 10 seconds", enabled = ready) { onJump(10_000) }
+            PlayerButton(Icons.Filled.SkipNext, "Next video", onClick = onNext)
+        }
+        Slider(
+            value = position.toFloat(),
+            valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+            onValueChange = { onScrub(it.toInt()) },
+            onValueChangeFinished = onScrubFinished,
+            enabled = ready,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Video position" },
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White, activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+            )
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("${formatTime(position)} / ${formatTime(duration)}", color = Color.White,
+                style = MaterialTheme.typography.labelMedium)
+            Text(fileSize, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun PlayerButton(icon: ImageVector, label: String, enabled: Boolean = true, onClick: (() -> Unit)?) {
+    IconButton(
+        onClick = { onClick?.invoke() },
+        enabled = enabled && onClick != null,
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = Color.White, disabledContentColor = Color.White.copy(alpha = 0.35f)
+        )
+    ) {
+        Icon(icon, label, Modifier.size(30.dp))
     }
 }
 
