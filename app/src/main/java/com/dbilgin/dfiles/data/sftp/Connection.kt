@@ -58,6 +58,7 @@ class UnknownHostKey(val fingerprint: String) : IOException("Verify the server's
 class ChangedHostKey(val received: String) : IOException("SSH host key changed. Connection blocked. Verify the server before adding it again. Received $received")
 
 fun Exception.sftpMessage(): String = when (this) {
+    is SecurityException -> "Access denied. Reconnect the folder in Settings or check its permissions."
     is SftpException -> when (id) {
         ChannelSftp.SSH_FX_PERMISSION_DENIED -> "Permission denied by the SFTP server"
         ChannelSftp.SSH_FX_NO_SUCH_FILE -> "File or folder not found on the server"
@@ -68,7 +69,7 @@ fun Exception.sftpMessage(): String = when (this) {
         message.orEmpty().contains("key", true) -> "Could not use that SSH key or passphrase"
         else -> "Cannot connect. Check the server address, port and network."
     }
-    else -> message ?: "SFTP operation failed"
+    else -> message ?: "Storage operation failed"
 }
 
 // JSch interprets glob and escape characters even in single-file operations.

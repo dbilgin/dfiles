@@ -15,9 +15,18 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.UUID
+import java.security.MessageDigest
+import com.dbilgin.dfiles.data.storage.connectedRoot
+import com.dbilgin.dfiles.data.storage.DocumentVolume
+import com.dbilgin.dfiles.data.storage.TreePath
 
 /** Operations used by transfers. Remote identifiers never go through java.io.File. */
 internal interface Volume : Closeable {
+    fun child(parent: String, name: String) = "$parent/$name"
+    fun move(item: FileItem, target: String): Boolean {
+        rename(item.path, target)
+        return true
+    }
     fun children(path: String): List<FileItem>
     fun stat(path: String): FileItem?
     fun mkdir(path: String)
@@ -97,11 +106,11 @@ internal fun ServerStore.volume(path: String): Volume =
 
 data class Progress(val name: String, val done: Long = 0, val size: Long = 0)
 
-/** Stage complete items beside their destination. Never remove originals until publication. */
+/** Stage files where possible. Only remove originals after completing the whole copy. */
 internal class Transfers(private val job: Job, private val progress: (Progress) -> Unit) {
     fun delete(volume: Volume, item: FileItem) {
         job.ensureActive()
-        if (item.isDirectory) volume.children(item.path).forEach { delete(volume, it) }
+        if (item.isDirectory && volume !is DocumentVolume) volume.children(item.path).forEach { delete(volume, it) }
         job.ensureActive()
         volume.remove(item)
     }
@@ -109,20 +118,37 @@ internal class Transfers(private val job: Job, private val progress: (Progress) 
     fun transfer(source: Volume, dest: Volume, item: FileItem, folder: String, move: Boolean) {
         job.ensureActive()
         checkName(item.name)
-        val target = "$folder/${item.name}"
+        val target = dest.child(folder, item.name)
         check(folder != item.path && !folder.startsWith(item.path + "/")) { "Choose a folder outside the source" }
         dest.requireFree(target)
-        if (move && item.path.serverRoot() == folder.serverRoot()) {
-            source.rename(item.path, target)
-            return
+        if (move && item.path.connectedRoot() == folder.connectedRoot() && source.move(item, target)) return
+        // Two grants, or a local path and a grant, can lead to the same folder.
+        // Discover the source tree before creating anything we could recurse into.
+        val snapshot = mutableMapOf<String, List<FileItem>>()
+        if (dest is DocumentVolume && item.isDirectory && (source is DocumentVolume || source === Device)) {
+            val destination = TreePath.identity(folder)
+            val ancestors = mutableSetOf<Pair<String?, String>>()
+            fun visit(path: String) {
+                job.ensureActive()
+                val key = if (source is DocumentVolume) TreePath.identity(path) else null
+                if (key != null) {
+                    check(key != destination && ancestors.add(key)) { "Choose a folder outside the source" }
+                }
+                val children = source.children(path)
+                snapshot[path] = children
+                for (child in children) if (child.isDirectory) visit(child.path)
+                if (key != null) ancestors.remove(key)
+            }
+            visit(item.path)
         }
-        val staged = "$folder/.dfiles-${UUID.randomUUID()}.part"
+        if (move) check(item.canDelete) { "Cannot remove the original. Use Copy instead." }
+        val staged = if (dest is DocumentVolume) target else "$folder/.dfiles-${UUID.randomUUID()}.part"
         val copied = mutableListOf<FileItem>()
         val created = mutableListOf<FileItem>()
         try {
-            copy(source, dest, item.path, staged, copied, created)
+            copy(source, dest, item.path, staged, copied, created, move, snapshot)
             job.ensureActive()
-            dest.rename(staged, target)
+            if (dest !is DocumentVolume) dest.rename(staged, target)
         } catch (e: Exception) {
             for (file in created.asReversed()) runCatching { dest.remove(file) }
             throw e
@@ -135,25 +161,38 @@ internal class Transfers(private val job: Job, private val progress: (Progress) 
                 check(if (original.isDirectory) now?.isDirectory == true else now == original) {
                     "Copied, but the original changed and was kept"
                 }
+                if (original.isDirectory && source is DocumentVolume) {
+                    check(source.children(original.path).isEmpty()) { "New contents detected. Kept the original folder." }
+                }
                 source.remove(original)
             }
         }
     }
 
     private fun copy(source: Volume, dest: Volume, path: String, target: String,
-                     copied: MutableList<FileItem>, created: MutableList<FileItem>) {
+                     copied: MutableList<FileItem>, created: MutableList<FileItem>, move: Boolean,
+                     snapshot: Map<String, List<FileItem>>) {
         job.ensureActive()
         val item = checkNotNull(source.stat(path)) { "Source disappeared" }
+        if (move) check(item.canDelete) { "Cannot remove the original. Use Copy instead." }
         val outputItem = item.copy(path = target)
         if (item.isDirectory) {
+            val children = snapshot[path] ?: source.children(path)
             dest.mkdir(target)
             created.add(outputItem)
-            for (child in source.children(path)) {
+            for (child in children) {
                 checkName(child.name)
-                check(child.name != created.first().path.substringAfterLast('/')) { "Cannot copy a folder into itself" }
-                copy(source, dest, child.path, "$target/${child.name}", copied, created)
+                if (dest !is DocumentVolume) {
+                    check(child.name != created.first().path.substringAfterLast('/')) { "Cannot copy a folder into itself" }
+                }
+                val next = dest.child(target, child.name)
+                if (dest is DocumentVolume) dest.requireFree(next)
+                copy(source, dest, child.path, next, copied, created, move, snapshot)
             }
         } else {
+            // A provider can defer committing content after close. For moves, verify the
+            // actual bytes by reading them back before deleting anything at the source.
+            val verify = if (move && dest is DocumentVolume) MessageDigest.getInstance("SHA-256") else null
             var bytes = 0L
             progress(Progress(item.name, 0, item.size))
             source.read(path).use { input ->
@@ -165,12 +204,28 @@ internal class Transfers(private val job: Job, private val progress: (Progress) 
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n)
+                        verify?.update(buffer, 0, n)
                         bytes += n
                         progress(Progress(item.name, bytes, item.size))
                     }
                 }
             }
-            check(bytes == item.size && dest.stat(target)?.size == bytes) { "Transfer incomplete. Source kept." }
+            check(item.size < 0 || bytes == item.size) { "Transfer incomplete. Source kept." }
+            if (dest !is DocumentVolume) {
+                check(dest.stat(target)?.size == bytes) { "Transfer incomplete. Source kept." }
+            } else if (verify != null) {
+                val expected = verify.digest()
+                dest.read(target).use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        job.ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        verify.update(buffer, 0, n)
+                    }
+                }
+                check(expected.contentEquals(verify.digest())) { "Could not verify the new copy. Source kept." }
+            }
         }
         copied.add(item)
     }

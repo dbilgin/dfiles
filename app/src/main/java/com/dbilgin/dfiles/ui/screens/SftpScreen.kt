@@ -228,10 +228,10 @@ internal fun TransferDialog(model: FileViewModel) {
     val progress by remote.progress.collectAsState()
     val error by remote.error.collectAsState()
     progress?.let { p ->
-        AlertDialog(onDismissRequest = {}, title = { Text("SFTP") }, text = {
+        AlertDialog(onDismissRequest = {}, title = { Text("File operation") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(p.name, maxLines = 2)
-                if (p.size == 0L) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (p.size <= 0L) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else {
                     val fraction = (p.done.toFloat() / p.size).coerceIn(0f, 1f)
                     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
@@ -244,7 +244,7 @@ internal fun TransferDialog(model: FileViewModel) {
     }
     error?.let { message ->
         fun close() { remote.dismiss(); model.refreshCurrentDirectory() }
-        AlertDialog(onDismissRequest = ::close, title = { Text("SFTP operation failed") },
+        AlertDialog(onDismissRequest = ::close, title = { Text("File operation failed") },
             text = { Text(message) }, confirmButton = {
                 TextButton(onClick = { remote.retry() }) { Text("Retry") }
             }, dismissButton = { TextButton(onClick = ::close) { Text("Close") } })

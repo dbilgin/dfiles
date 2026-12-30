@@ -1,6 +1,7 @@
 package com.dbilgin.dfiles.ui.viewmodel
 
 import android.app.Application
+import com.dbilgin.dfiles.data.storage.ConnectedFolders
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.data.sftp.*
 import kotlinx.coroutines.*
@@ -13,6 +14,9 @@ data class CachedFiles(val action: RemoteAction, val files: List<FileItem>)
 
 class RemoteFiles(application: Application, private val scope: CoroutineScope) {
     val store = ServerStore(application)
+    val trees = ConnectedFolders(application)
+    internal fun volume(path: String): Volume = if (path.startsWith("saf://")) trees.volume(path) else store.volume(path)
+
     val progress = MutableStateFlow<Progress?>(null)
     val error = MutableStateFlow<String?>(null)
     val ready = MutableStateFlow<CachedFiles?>(null)
@@ -22,6 +26,7 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
 
     init {
         scope.launch(Dispatchers.IO) {
+            trees.refresh()
             store.load()
             cache.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000L }
                 ?.forEach { it.deleteRecursively() }
@@ -61,8 +66,8 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
         val move = clipboard.operation == ClipboardOperation.MOVE
         run(if (move) "Moving" else "Copying", {
             val transfer = transfers()
-            store.volume(clipboard.files.first().path).use { from ->
-                store.volume(destination).use { to ->
+            volume(clipboard.files.first().path).use { from ->
+                volume(destination).use { to ->
                     while (pending.isNotEmpty()) {
                         transfer.transfer(from, to, pending.first(), destination, move)
                         pending.removeAt(0)
@@ -79,13 +84,13 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
             val folder = File(cache, UUID.randomUUID().toString())
             check(folder.mkdirs()) { "Could not create temporary folder" }
             try {
-                store.volume(files.first().path).use { source ->
-                    store.volume(folder.path).use { dest ->
+                volume(files.first().path).use { source ->
+                    volume(folder.path).use { dest ->
                         files.mapIndexed { i, file ->
                             val sub = File(folder, i.toString())
                             check(sub.mkdir())
                             transfer.transfer(source, dest, file, sub.path, false)
-                            FileItem.fromFile(File(sub, file.name))
+                            FileItem.fromFile(File(sub, file.name)).copy(mimeType = file.mimeType)
                         }
                     }
                 }
@@ -99,8 +104,8 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
     fun create(folder: String, name: String, directory: Boolean, done: () -> Unit) {
         run("Creating $name", {
             checkName(name)
-            store.volume(folder).use { volume ->
-                val path = "$folder/$name"
+            volume(folder).use { volume ->
+                val path = volume.child(folder, name)
                 volume.requireFree(path)
                 if (directory) volume.mkdir(path) else volume.write(path).close()
             }
@@ -110,7 +115,7 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
     fun rename(file: FileItem, name: String, done: () -> Unit) {
         run("Renaming ${file.name}", {
             checkName(name)
-            store.volume(file.path).use { it.rename(file.path, file.path.substringBeforeLast('/') + "/" + name) }
+            volume(file.path).use { it.rename(file.path, it.child(file.path.substringBeforeLast('/'), name)) }
         }) { done() }
     }
 
@@ -118,7 +123,7 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
         val pending = files.toMutableList()
         run("Deleting", {
             val transfer = transfers()
-            store.volume(files.first().path).use { volume ->
+            volume(files.first().path).use { volume ->
                 while (pending.isNotEmpty()) {
                     transfer.delete(volume, pending.first())
                     pending.removeAt(0)

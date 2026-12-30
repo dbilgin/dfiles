@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import com.dbilgin.dfiles.data.sftp.*
+import com.dbilgin.dfiles.data.storage.connectedRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,6 +35,7 @@ data class FileListState(
     val currentPath: String = "",
     val files: List<FileItem> = emptyList(),
     val revealIndex: Int? = null,
+    val canCreate: Boolean = true,
     val isLoading: Boolean = false,
     val error: String? = null,
     val sortType: SortType = SortType.NAME,
@@ -148,6 +150,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         loadingFiles = viewModelScope.launch {
             _fileListState.value = _fileListState.value.copy(
                 currentPath = path,
+                canCreate = !path.startsWith("saf://"),
                 files = emptyList(),
                 revealIndex = null,
                 isLoading = true,
@@ -156,8 +159,12 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
             
             try {
                 val state = _fileListState.value
-                val files = if (path.serverRoot() != null) withContext(Dispatchers.IO) {
-                    val items = remote.store.volume(path).use { it.children(path) }
+                var canCreate = true
+                val files = if (path.connectedRoot() != null) withContext(Dispatchers.IO) {
+                    val items = remote.volume(path).use {
+                        if (path.startsWith("saf://")) canCreate = it.stat(path)?.canCreate == true
+                        it.children(path)
+                    }
                     repository.sorted(if (state.showHidden) items else items.filterNot { it.name.startsWith('.') },
                         state.sortType, state.sortOrder)
                 } else repository.listFiles(
@@ -172,6 +179,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _fileListState.value = _fileListState.value.copy(
                     files = files,
+                    canCreate = canCreate,
                     isLoading = false,
                     revealIndex = revealIndex
                 )
@@ -187,15 +195,17 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 _fileListState.value = _fileListState.value.copy(
                     isLoading = false,
-                    error = if (path.serverRoot() != null) e.sftpMessage() else e.message ?: "Failed to load files"
+                    error = if (path.connectedRoot() != null) e.sftpMessage() else e.message ?: "Failed to load files"
                 )
             }
         }
     }
 
-    fun forgetLocation(server: Server) {
-        if (clipboardState.value.files.any { it.path.serverRoot() == server.root }) clearClipboard()
-        if (fileListState.value.currentPath.serverRoot() == server.root) loadFiles(getInternalStoragePath())
+    fun forgetLocation(server: Server) = forgetRoot(server.root)
+
+    fun forgetRoot(root: String) {
+        if (clipboardState.value.files.any { it.path.connectedRoot() == root }) clearClipboard()
+        if (fileListState.value.currentPath.connectedRoot() == root) loadFiles(getInternalStoragePath())
     }
 
     fun onFileRevealed() {
@@ -308,7 +318,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         if (clipboard.files.isEmpty()) return
         
         val destinationPath = _fileListState.value.currentPath
-        if (clipboard.files.first().path.serverRoot() != null || destinationPath.serverRoot() != null) {
+        if (clipboard.files.first().path.connectedRoot() != null || destinationPath.connectedRoot() != null) {
             remote.paste(clipboard, destinationPath) {
                 clearClipboard()
                 refreshCurrentDirectory()
@@ -361,7 +371,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     // File operations
     fun createFolder(name: String) {
         val folder = fileListState.value.currentPath
-        if (folder.serverRoot() != null) return remote.create(folder, name, true, ::refreshCurrentDirectory)
+        if (folder.connectedRoot() != null) return remote.create(folder, name, true, ::refreshCurrentDirectory)
         viewModelScope.launch {
             val result = repository.createFolder(_fileListState.value.currentPath, name)
             result.fold(
@@ -378,7 +388,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createFile(name: String) {
         val folder = fileListState.value.currentPath
-        if (folder.serverRoot() != null) return remote.create(folder, name, false, ::refreshCurrentDirectory)
+        if (folder.connectedRoot() != null) return remote.create(folder, name, false, ::refreshCurrentDirectory)
         viewModelScope.launch {
             val result = repository.createFile(_fileListState.value.currentPath, name)
             result.fold(
@@ -401,7 +411,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rename(fileItem: FileItem, newName: String, refreshGallery: Boolean = false) {
-        if (fileItem.path.serverRoot() != null) return remote.rename(fileItem, newName) {
+        if (fileItem.path.connectedRoot() != null) return remote.rename(fileItem, newName) {
             stopSearch()
             refreshCurrentDirectory()
         }
@@ -422,7 +432,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSelected() {
         val selectedItems = getSelectedFileItems()
         if (selectedItems.isEmpty()) return
-        if (selectedItems.first().path.serverRoot() != null) return remote.delete(selectedItems) {
+        if (selectedItems.first().path.connectedRoot() != null) return remote.delete(selectedItems) {
             stopSearch()
             refreshCurrentDirectory()
         }
@@ -482,7 +492,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         }
         
         val path = fileListState.value.currentPath
-        if (path.serverRoot() != null) {
+        if (path.connectedRoot() != null) {
             val results = fileListState.value.files.filter { it.name.contains(query, ignoreCase = true) }
             _searchState.value = _searchState.value.copy(results = results)
             return
@@ -606,13 +616,13 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     // Utility
     fun getParentPath(): String? {
         val path = fileListState.value.currentPath
-        if (path.serverRoot() != null) return if (path == path.serverRoot()) getInternalStoragePath() else path.substringBeforeLast('/')
+        if (path.connectedRoot() != null) return if (path == path.connectedRoot()) getInternalStoragePath() else path.substringBeforeLast('/')
         return repository.getParentPath(path)
     }
 
     fun isRootPath(): Boolean {
         val path = fileListState.value.currentPath
-        return path.serverRoot() == null && repository.isRootPath(path)
+        return path.connectedRoot() == null && repository.isRootPath(path)
     }
 
     fun getInternalStoragePath(): String = repository.getInternalStoragePath()

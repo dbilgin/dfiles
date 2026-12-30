@@ -29,7 +29,8 @@ import com.dbilgin.dfiles.ui.viewmodel.ViewMode
 import com.dbilgin.dfiles.util.FileAppDefaults
 import com.dbilgin.dfiles.util.FileUtils
 import java.io.File
-import com.dbilgin.dfiles.data.sftp.serverRoot
+import com.dbilgin.dfiles.data.storage.connectedRoot
+import com.dbilgin.dfiles.data.storage.TreePath
 import com.dbilgin.dfiles.ui.viewmodel.RemoteAction
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,7 +60,7 @@ fun EmbeddedFileList(
     val cached by viewModel.remote.ready.collectAsState()
 
     fun openItem(item: FileItem) {
-        if (item.path.serverRoot() != null && !item.isDirectory) {
+        if (item.path.connectedRoot() != null && !item.isDirectory) {
             viewModel.remote.cache(listOf(item), RemoteAction.OPEN)
             return
         }
@@ -135,7 +136,7 @@ fun EmbeddedFileList(
                 onQueryChange = { viewModel.search(it) },
                 onClose = { viewModel.stopSearch() },
                 isRecursive = searchState.isRecursive,
-                local = fileListState.currentPath.serverRoot() == null,
+                local = fileListState.currentPath.connectedRoot() == null,
                 onToggleRecursive = { viewModel.setRecursiveSearch(!searchState.isRecursive) }
             )
         } else {
@@ -355,6 +356,7 @@ private fun handleFileOpen(
                 ?.filter { it.isFile && FileItem.fromFile(it).canPreviewImage }
                 ?.sortedBy { it.name }
                 ?.map { it.absolutePath }
+                ?.takeIf { fileItem.path in it }
                 ?: listOf(fileItem.path)
             val index = imagesInFolder.indexOf(fileItem.path).coerceAtLeast(0)
             onOpenImage(imagesInFolder, index)
@@ -366,6 +368,7 @@ private fun handleFileOpen(
                 ?.filter { it.isFile && FileItem.fromFile(it).canPreviewVideo }
                 ?.sortedBy { it.name }
                 ?.map { it.absolutePath }
+                ?.takeIf { fileItem.path in it }
                 ?: listOf(fileItem.path)
             val index = videosInFolder.indexOf(fileItem.path).coerceAtLeast(0)
             onOpenVideo(videosInFolder, index)
@@ -405,7 +408,7 @@ private fun BreadcrumbRow(
         // Breadcrumb
         BreadcrumbNavigation(
             currentPath = fileListState.currentPath,
-            rootPath = fileListState.currentPath.serverRoot() ?: viewModel.getInternalStoragePath(),
+            rootPath = fileListState.currentPath.connectedRoot() ?: viewModel.getInternalStoragePath(),
             onNavigateToPath = { viewModel.loadFiles(it) },
             modifier = Modifier.weight(1f)
         )
@@ -422,21 +425,21 @@ private fun BreadcrumbRow(
                 Icon(Icons.Filled.MoreVert, "More options")
             }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                if (fileListState.currentPath.serverRoot() != null) DropdownMenuItem(
+                if (fileListState.currentPath.connectedRoot() != null) DropdownMenuItem(
                     text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
                     onClick = { showMenu = false; viewModel.refreshCurrentDirectory() }
                 )
-                DropdownMenuItem(
+                if (fileListState.canCreate) DropdownMenuItem(
                     text = { Text("New folder") },
                     leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
                     onClick = { showMenu = false; onCreateFolder() }
                 )
-                DropdownMenuItem(
+                if (fileListState.canCreate) DropdownMenuItem(
                     text = { Text("New file") },
                     leadingIcon = { Icon(Icons.Filled.NoteAdd, null) },
                     onClick = { showMenu = false; onCreateFile() }
                 )
-                if (hasClipboard) {
+                if (hasClipboard && fileListState.canCreate) {
                     DropdownMenuItem(
                         text = { Text("Paste") },
                         leadingIcon = { Icon(Icons.Filled.ContentPaste, null) },
@@ -516,9 +519,12 @@ fun BreadcrumbNavigation(
     modifier: Modifier = Modifier
 ) {
     val segments = remember(currentPath, rootPath) {
-        if (rootPath.serverRoot() != null) {
+        if (rootPath.connectedRoot() != null) {
             val names = currentPath.removePrefix(rootPath).split('/').filter { it.isNotEmpty() }
-            names.runningFold("Home" to rootPath) { previous, name -> name to (previous.second + "/" + name) }
+            names.runningFold("Home" to rootPath) { previous, segment ->
+                val label = if (rootPath.startsWith("saf://")) TreePath.name(segment) else segment
+                label to (previous.second + "/" + segment)
+            }
         } else FileUtils.getPathSegments(currentPath, rootPath)
     }
 

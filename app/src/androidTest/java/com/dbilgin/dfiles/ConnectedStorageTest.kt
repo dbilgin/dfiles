@@ -1,0 +1,104 @@
+package com.dbilgin.dfiles
+
+import android.database.ContentObserver
+import android.database.MatrixCursor
+import android.os.Bundle
+import android.provider.DocumentsContract
+import com.dbilgin.dfiles.data.storage.readProviderCursor
+import androidx.test.platform.app.InstrumentationRegistry
+import com.dbilgin.dfiles.data.model.FileItem
+import com.dbilgin.dfiles.data.sftp.ServerStore
+import com.dbilgin.dfiles.data.sftp.Transfers
+import com.dbilgin.dfiles.data.sftp.volume
+import com.dbilgin.dfiles.data.storage.ConnectedFolders
+import com.dbilgin.dfiles.data.storage.DocumentVolume
+import com.dbilgin.dfiles.data.storage.TreePath
+import kotlinx.coroutines.Job
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.util.UUID
+
+/** Optional test on a disposable emulator with a folder granted through the system picker. */
+class ConnectedStorageTest {
+    @Test fun waitsForCompleteProviderListing() {
+        val columns = arrayOf("name")
+        var requests = 0
+        val initial = object : MatrixCursor(columns) {
+            override fun registerContentObserver(observer: ContentObserver) {
+                super.registerContentObserver(observer)
+                assertFalse(isClosed)
+                observer.onChange(false)
+            }
+        }.apply {
+            extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) }
+        }
+        val count = readProviderCursor({
+            if (++requests == 1) initial else MatrixCursor(columns).apply { addRow(arrayOf("ready")) }
+        }) { it.count }
+        assertEquals(1, count)
+        assertTrue(initial.isClosed)
+        assertEquals(2, requests)
+    }
+
+    @Test fun persistedTreeAndFileOperations() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("treeFixture") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val folders = ConnectedFolders(app).apply { refresh(); loadNames() }
+        val folder = folders.folders.value.single { it.uri.authority == "com.android.externalstorage.documents" &&
+            android.provider.DocumentsContract.getTreeDocumentId(it.uri) == "primary:Documents/CloudDemo" }
+        assertEquals("CloudDemo", folder.name)
+        val root = folder.root
+        val tree = folders.volume(root)
+        val readOnly = DocumentVolume(app.contentResolver, folder.copy(writable = false))
+        assertFalse(readOnly.stat(root)!!.canCreate)
+        assertTrue(tree.stat(root)!!.canCreate)
+        val work = File(app.cacheDir, UUID.randomUUID().toString()).apply { mkdir() }
+        val source = File(work, "example ü 100%.txt").apply { writeText("Cloud transfer") }
+        val local = ServerStore(app).volume(work.path)
+        val transfer = Transfers(Job()) {}
+        val testName = "test-" + UUID.randomUUID()
+        tree.mkdir(tree.child(root, testName))
+        val parent = tree.children(root).single { it.name == testName }
+        try {
+            val path = parent.path
+            assertEquals("/$testName", TreePath.display(path))
+            assertTrue(readOnly.children(root).none { it.canDelete || it.canRename || it.canMove })
+            transfer.transfer(local, tree, FileItem.fromFile(source), path, false)
+            val item = tree.children(path).single()
+            assertEquals(source.name, item.name)
+            assertEquals("Cloud transfer", tree.read(item.path).bufferedReader().use { it.readText() })
+            try {
+                transfer.transfer(local, tree, FileItem.fromFile(source), path, false)
+                fail("Should preserve existing file")
+            } catch (_: IllegalStateException) { }
+            tree.rename(item.path, tree.child(path, "renamed.txt"))
+            val renamed = tree.children(path).single()
+            assertEquals("renamed.txt", renamed.name)
+            tree.mkdir(tree.child(path, "subfolder"))
+            val target = tree.children(path).single { it.isDirectory }
+            // The same directory reached through a different breadcrumb must not recurse.
+            val alias = TreePath.child(root, TreePath.id(target.path.substringAfterLast('/')), "alias")
+            try {
+                transfer.transfer(tree, tree, parent, alias, false)
+                fail("Should reject a destination inside the source")
+            } catch (e: IllegalStateException) {
+                assertTrue(e.message.orEmpty().contains("outside the source"))
+            }
+            transfer.transfer(tree, tree, renamed, target.path, true)
+            val moved = tree.children(target.path).single()
+            transfer.transfer(tree, local, moved, work.path, true)
+            assertEquals("Cloud transfer", File(work, "renamed.txt").readText())
+            assertTrue(tree.children(target.path).isEmpty())
+            transfer.transfer(local, tree, FileItem.fromFile(source), path, true)
+            assertFalse(source.exists())
+            transfer.transfer(tree, local, parent, work.path, false)
+            assertEquals("Cloud transfer", File(work, "$testName/${source.name}").readText())
+        } finally {
+            transfer.delete(tree, parent)
+            work.deleteRecursively()
+        }
+        assertTrue(tree.children(root).none { it.name == testName })
+    }
+}

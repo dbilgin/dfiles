@@ -41,9 +41,6 @@ import com.dbilgin.dfiles.util.FileMimeTypes
 import com.dbilgin.dfiles.util.PathUtils
 import com.dbilgin.dfiles.util.PermissionUtils
 import java.io.File
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -271,15 +268,11 @@ private fun DfilesNavigation(
                     viewModel.loadFiles(path)
                 },
                 onOpenImage = { images, index ->
-                    val encodedImages = images.joinToString("|") { 
-                        URLEncoder.encode(it, StandardCharsets.UTF_8.toString()) 
-                    }
+                    val encodedImages = mediaRouteArgument(images)
                     navController.navigate("imageViewer/$index/$encodedImages")
                 },
                 onOpenVideo = { videos, index ->
-                    val encodedVideos = videos.joinToString("|") { 
-                        URLEncoder.encode(it, StandardCharsets.UTF_8.toString()) 
-                    }
+                    val encodedVideos = mediaRouteArgument(videos)
                     navController.navigate("videoPlayer/$index/$encodedVideos")
                 },
                 picker = picker,
@@ -296,9 +289,7 @@ private fun DfilesNavigation(
         ) { backStackEntry ->
             val index = backStackEntry.arguments?.getInt("index") ?: 0
             val encodedImages = backStackEntry.arguments?.getString("images") ?: ""
-            val images = encodedImages.split("|").map { 
-                URLDecoder.decode(it, StandardCharsets.UTF_8.toString()) 
-            }
+            val images = encodedImages.split("|").map { Uri.decode(it) }
             
             ImageViewerScreen(
                 images = images,
@@ -320,9 +311,7 @@ private fun DfilesNavigation(
         ) { backStackEntry ->
             val index = backStackEntry.arguments?.getInt("index") ?: 0
             val encodedVideos = backStackEntry.arguments?.getString("videos") ?: ""
-            val videos = encodedVideos.split("|").map { 
-                URLDecoder.decode(it, StandardCharsets.UTF_8.toString()) 
-            }
+            val videos = encodedVideos.split("|").map { Uri.decode(it) }
             
             VideoPlayerScreen(
                 videos = videos,
@@ -336,3 +325,7 @@ private fun DfilesNavigation(
         }
     }
 }
+
+// Navigation decodes the route segment once. Encode each path separately so literal
+// percent signs, plus signs and delimiters in provider filenames survive that step.
+private fun mediaRouteArgument(paths: List<String>) = Uri.encode(paths.joinToString("|") { Uri.encode(it) })

@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.dbilgin.dfiles.data.sftp.Server
+import com.dbilgin.dfiles.data.storage.connectedRoot
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -79,6 +80,11 @@ fun MainScreen(
         existing = server
         editing = true
     }
+    val openFolder: (com.dbilgin.dfiles.data.storage.ConnectedFolder) -> Unit = {
+        selectTab(MainTab.FILES)
+        viewModel.loadFiles(it.root)
+    }
+    val connect = rememberFolderPicker(viewModel, openFolder)
     TransferDialog(viewModel)
     if (editing) ServerEditor(existing, viewModel, { editing = false }) {
         editing = false
@@ -92,6 +98,7 @@ fun MainScreen(
                 viewModel = viewModel,
                 storageVolumes = storageVolumes,
                 edit = ::edit,
+                connect = connect,
                 onNavigateToFolder = onNavigateToFolder,
                 onOpenImage = onOpenImage,
                 onOpenVideo = onOpenVideo,
@@ -109,7 +116,7 @@ fun MainScreen(
                 )
             }
             MainTab.SETTINGS -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                Box(Modifier.weight(1f)) { SettingsScreen(viewModel, ::edit) }
+                Box(Modifier.weight(1f)) { SettingsScreen(viewModel, ::edit, connect, openFolder) }
                 navigation()
             }
         }
@@ -119,6 +126,7 @@ fun MainScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilesTabContent(
+    connect: () -> Unit,
     edit: (Server?) -> Unit,
     bottomBar: @Composable () -> Unit,
     viewModel: FileViewModel,
@@ -130,6 +138,7 @@ private fun FilesTabContent(
 ) {
     val fileListState by viewModel.fileListState.collectAsState()
 
+    val folders by viewModel.remote.trees.folders.collectAsState()
     val selection by viewModel.selectionState.collectAsState()
     var showStorageSelector by remember { mutableStateOf(false) }
 
@@ -151,7 +160,8 @@ private fun FilesTabContent(
                 val title = when {
                     selection.isSelectionMode -> "${selection.selectedFiles.size} selected"
                     picker != null -> "Choose a file"
-                    else -> viewModel.remote.store.server(fileListState.currentPath)?.name ?: currentVolume?.name ?: "Files"
+                    else -> folders.find { it.root == fileListState.currentPath.connectedRoot() }?.title
+                        ?: viewModel.remote.store.server(fileListState.currentPath)?.name ?: currentVolume?.name ?: "Files"
                 }
                 Text(title, maxLines = 1)
             },
@@ -211,6 +221,14 @@ private fun FilesTabContent(
                         )
                     }
                     if (picker == null) {
+                        HorizontalDivider()
+                        ConnectedStorage(viewModel, {
+                            showStorageSelector = false
+                            connect()
+                        }, manage = false) { folder ->
+                            showStorageSelector = false
+                            viewModel.loadFiles(folder.root)
+                        }
                         HorizontalDivider()
                         ServerList(viewModel, settings = false) { server ->
                             showStorageSelector = false

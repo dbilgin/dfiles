@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.dbilgin.dfiles.data.model.FileItem
+import com.dbilgin.dfiles.data.storage.connectedRoot
 import com.dbilgin.dfiles.util.FileUtils
 
 private enum class MenuPanel { QUICK, MORE, DETAILS, DELETE, RENAME, OPEN_WITH }
@@ -44,7 +45,7 @@ fun SelectionActionBar(
     val dismiss = { panel = MenuPanel.QUICK }
 
     fun share() {
-        if (items.first().path.startsWith("sftp://")) onRemoteShare?.invoke()
+        if (items.first().path.connectedRoot() != null) onRemoteShare?.invoke()
         else FileUtils.shareFiles(context, items)
         onClear()
     }
@@ -59,7 +60,7 @@ fun SelectionActionBar(
         onOpen = single?.let { { open(it) } },
         onDetails = { panel = MenuPanel.DETAILS },
         onShare = ::share,
-        onDelete = { panel = MenuPanel.DELETE },
+        onDelete = if (items.all { it.canDelete }) ({ panel = MenuPanel.DELETE }) else null,
         onMore = { panel = MenuPanel.MORE }
     )
 
@@ -70,7 +71,7 @@ fun SelectionActionBar(
             onDismiss = dismiss,
             onOpen = ::open,
             onOpenWith = {
-                if (single?.path?.startsWith("sftp://") == true) {
+                if (single?.path?.connectedRoot() != null) {
                     onClear()
                     onRemoteOpenWith?.invoke()
                 } else panel = MenuPanel.OPEN_WITH
@@ -111,7 +112,7 @@ private fun QuickActionBar(
     onOpen: (() -> Unit)?,
     onDetails: () -> Unit,
     onShare: () -> Unit,
-    onDelete: () -> Unit,
+    onDelete: (() -> Unit)?,
     onMore: () -> Unit
 ) {
     Box(
@@ -129,7 +130,7 @@ private fun QuickActionBar(
                 if (onOpen != null) QuickAction(Icons.Outlined.OpenInNew, "Open", onOpen)
                 QuickAction(Icons.Outlined.Info, "Details", onDetails)
                 QuickAction(Icons.Outlined.Share, "Share", onShare)
-                QuickAction(Icons.Outlined.Delete, "Delete", onDelete)
+                if (onDelete != null) QuickAction(Icons.Outlined.Delete, "Delete", onDelete)
                 QuickAction(Icons.Outlined.MoreVert, "More", onMore)
             }
         }

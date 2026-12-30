@@ -1,5 +1,20 @@
 package com.dbilgin.dfiles.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Point
+import android.os.Build
+import android.provider.DocumentsContract
+import android.util.Size
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import com.dbilgin.dfiles.data.storage.TreePath
+import com.dbilgin.dfiles.data.storage.connectedRoot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -100,25 +115,7 @@ private fun FileThumbnail(fileItem: FileItem) {
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        if (!fileItem.path.startsWith("sftp://") && (fileItem.isImage || fileItem.isVideo)) {
-            AsyncImage(
-                model = File(fileItem.path),
-                contentDescription = fileItem.name,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            Icon(
-                imageVector = MimeTypeUtils.getFileIcon(fileItem),
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = if (fileItem.isDirectory) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
+        ItemPreview(fileItem, 28.dp)
     }
 }
 
@@ -159,25 +156,7 @@ fun FileItemGrid(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                if (!fileItem.path.startsWith("sftp://") && (fileItem.isImage || fileItem.isVideo)) {
-                    AsyncImage(
-                        model = File(fileItem.path),
-                        contentDescription = fileItem.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Icon(
-                        imageVector = MimeTypeUtils.getFileIcon(fileItem),
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = if (fileItem.isDirectory) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
+                ItemPreview(fileItem, 48.dp)
 
                 if (isSelectionMode) {
                     SelectionIndicator(isSelected, Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -204,4 +183,34 @@ private fun SelectionIndicator(checked: Boolean, modifier: Modifier) {
         tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         modifier = modifier.size(24.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
     )
+}
+
+@Composable
+private fun ItemPreview(item: FileItem, iconSize: Dp) {
+    if (item.path.connectedRoot() == null && (item.isImage || item.isVideo)) {
+        AsyncImage(File(item.path), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        return
+    }
+    if (item.hasThumbnail && item.path.startsWith("saf://")) {
+        val resolver = LocalContext.current.contentResolver
+        val preview by produceState<Bitmap?>(null, item.path, item.lastModified) {
+            value = null
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val uri = TreePath.document(item.path)
+                    if (Build.VERSION.SDK_INT >= 29) resolver.loadThumbnail(uri, Size(320, 320), null)
+                    else {
+                        @Suppress("DEPRECATION")
+                        DocumentsContract.getDocumentThumbnail(resolver, uri, Point(320, 320), null)
+                    }
+                }.getOrNull()
+            }
+        }
+        preview?.let {
+            Image(it.asImageBitmap(), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            return
+        }
+    }
+    Icon(MimeTypeUtils.getFileIcon(item), null, Modifier.size(iconSize),
+        tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
 }

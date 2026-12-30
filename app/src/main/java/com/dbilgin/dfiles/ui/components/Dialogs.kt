@@ -222,7 +222,7 @@ fun FileDetailsDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DetailRow("Name", fileItem.name)
-                DetailRow("Path", fileItem.path)
+                DetailRow("Path", if (fileItem.path.startsWith("saf://")) com.dbilgin.dfiles.data.storage.TreePath.display(fileItem.path) else fileItem.path)
                 DetailRow("Type", if (fileItem.isDirectory) "Folder" else fileItem.extension.uppercase().ifEmpty { "Unknown" })
                 if (!fileItem.isDirectory) {
                     DetailRow("Size", fileItem.formattedSize)
@@ -388,7 +388,7 @@ fun FileActionsSheet(
                         modifier = Modifier.clickable(onClick = onOpenWith)
                     )
                 }
-                ListItem(
+                if (single.canRename) ListItem(
                     headlineContent = { Text("Rename") },
                     leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null) },
                     modifier = Modifier.clickable(onClick = onRename)
@@ -401,7 +401,7 @@ fun FileActionsSheet(
                 modifier = Modifier.clickable(onClick = onCopy)
             )
             
-            ListItem(
+            if (items.all { it.canDelete || it.canMove }) ListItem(
                 headlineContent = { Text("Cut") },
                 leadingContent = { Icon(Icons.Filled.ContentCut, contentDescription = null) },
                 modifier = Modifier.clickable(onClick = onCut)
@@ -421,7 +421,7 @@ fun FileActionsSheet(
             
             HorizontalDivider()
             
-            ListItem(
+            if (items.all { it.canDelete }) ListItem(
                 headlineContent = { 
                     Text(
                         "Delete",

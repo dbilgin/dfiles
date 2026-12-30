@@ -1,6 +1,6 @@
 # dfiles - Android File Manager & Gallery
 
-A local file manager and gallery with optional SFTP storage for Android built with Kotlin and Jetpack Compose.
+A local file manager and gallery with optional SFTP and Android document provider storage for Android built with Kotlin and Jetpack Compose.
 
 ## Features
 
@@ -31,6 +31,27 @@ A local file manager and gallery with optional SFTP storage for Android built wi
 
 - Android 8.0 (API 26) or higher
 - Storage permissions (MANAGE_EXTERNAL_STORAGE for Android 11+)
+
+## Connecting a folder from Nextcloud or another Android app
+
+Sign in to the provider's Android app. In dfiles, open **Files → Select storage → Connect storage provider**
+or **Settings → Connected storage → Connect storage provider**. Open the Android picker's side menu,
+choose the account and a folder, then tap **Use this folder → Allow**. Only apps that support Android's
+folder picker can appear here. Android remembers the folder grant. dfiles never needs your account password.
+
+Reopen the folder under **Select storage**. Use **More options → Refresh** to reload it. The provider
+controls thumbnails, write access and available operations. Copy or cut and paste between connected
+folders, local storage and SFTP. Uploads and sync depend on the provider. An interrupted write may
+leave a partial file. Opening or sharing uses a temporary copy. External edits to that copy do not sync
+back. Gallery stays local. Use the disconnect icon in **Settings → Connected storage** to release
+a folder grant without deleting files or signing out of the account.
+
+For the optional integration test, grant access to **Internal storage → Documents → CloudDemo**
+on a disposable emulator with both debug APKs installed, then run
+
+```bash
+adb shell am instrument -w -e treeFixture true -e class com.dbilgin.dfiles.ConnectedStorageTest com.dbilgin.dfiles.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 ## Using SFTP
 

@@ -13,7 +13,12 @@ data class FileItem(
     val size: Long,
     val lastModified: Long,
     val extension: String,
-    val mimeType: String
+    val mimeType: String,
+    val canCreate: Boolean = true,
+    val canRename: Boolean = true,
+    val canDelete: Boolean = true,
+    val canMove: Boolean = true,
+    val hasThumbnail: Boolean = false
 ) {
     val isImage: Boolean
         get() = mimeType.startsWith("image/")
@@ -55,6 +60,7 @@ data class FileItem(
     val formattedSize: String
         get() = when {
             isDirectory -> ""
+            size < 0 -> "Unknown size"
             size < 1024 -> "$size B"
             size < 1024 * 1024 -> "${size / 1024} KB"
             size < 1024 * 1024 * 1024 -> "${size / (1024 * 1024)} MB"
@@ -63,6 +69,7 @@ data class FileItem(
 
     val formattedDate: String
         get() {
+            if (lastModified <= 0) return ""
             val sdf = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault())
             return sdf.format(Date(lastModified))
         }
