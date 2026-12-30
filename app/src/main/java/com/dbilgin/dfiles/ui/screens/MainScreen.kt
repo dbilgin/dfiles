@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.dbilgin.dfiles.data.sftp.Server
+import com.dbilgin.dfiles.data.storage.ConnectedFolder
+import com.dbilgin.dfiles.data.storage.StorageApp
 import com.dbilgin.dfiles.data.storage.connectedRoot
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -80,7 +82,7 @@ fun MainScreen(
         existing = server
         editing = true
     }
-    val openFolder: (com.dbilgin.dfiles.data.storage.ConnectedFolder) -> Unit = {
+    val openFolder: (ConnectedFolder) -> Unit = {
         selectTab(MainTab.FILES)
         viewModel.loadFiles(it.root)
     }
@@ -126,7 +128,7 @@ fun MainScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilesTabContent(
-    connect: () -> Unit,
+    connect: (StorageApp?) -> Unit,
     edit: (Server?) -> Unit,
     bottomBar: @Composable () -> Unit,
     viewModel: FileViewModel,
@@ -222,9 +224,9 @@ private fun FilesTabContent(
                     }
                     if (picker == null) {
                         HorizontalDivider()
-                        ConnectedStorage(viewModel, {
+                        ConnectedStorage(viewModel, { app ->
                             showStorageSelector = false
-                            connect()
+                            connect(app)
                         }, manage = false) { folder ->
                             showStorageSelector = false
                             viewModel.loadFiles(folder.root)

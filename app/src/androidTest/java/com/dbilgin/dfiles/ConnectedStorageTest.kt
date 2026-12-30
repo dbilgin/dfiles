@@ -22,6 +22,17 @@ import java.util.UUID
 
 /** Optional test on a disposable emulator with a folder granted through the system picker. */
 class ConnectedStorageTest {
+    @Test fun discoversInstalledProviderBeforeAnyFolderGrant() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val trees = ConnectedFolders(app).apply { refresh() }
+        val providers = trees.storageApps.value
+        val fixture = providers.single { it.packageName == "com.dbilgin.dfiles.test" }
+        assertEquals("Fixture Storage", fixture.label)
+        assertEquals(listOf("com.dbilgin.dfiles.test.documents"), fixture.authorities)
+        assertTrue(providers.none { "com.android.externalstorage.documents" in it.authorities })
+        assertEquals(providers.size, providers.distinctBy { it.packageName }.size)
+    }
+
     @Test fun waitsForCompleteProviderListing() {
         val columns = arrayOf("name")
         var requests = 0

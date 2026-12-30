@@ -3,6 +3,7 @@ package com.dbilgin.dfiles.ui.screens
 import android.content.Intent
 import com.dbilgin.dfiles.data.sftp.Server
 import com.dbilgin.dfiles.data.storage.ConnectedFolder
+import com.dbilgin.dfiles.data.storage.StorageApp
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import android.net.Uri
 import android.provider.Settings
@@ -51,7 +52,7 @@ private const val GITHUB_URL = "https://github.com/dbilgin/dfiles"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(model: FileViewModel, edit: (Server?) -> Unit, connect: () -> Unit, open: (ConnectedFolder) -> Unit) {
+fun SettingsScreen(model: FileViewModel, edit: (Server?) -> Unit, connect: (StorageApp?) -> Unit, open: (ConnectedFolder) -> Unit) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val versionName = try {

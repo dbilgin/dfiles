@@ -18,11 +18,14 @@ class ConnectedFolders(private val context: Context) {
     private val resolver: ContentResolver = context.contentResolver
     private val entries = MutableStateFlow<List<ConnectedFolder>>(emptyList())
     val folders = entries.asStateFlow()
+    private val apps = MutableStateFlow<List<StorageApp>>(emptyList())
+    val storageApps = apps.asStateFlow()
 
     fun find(path: String) = entries.value.find { it.root == path.connectedRoot() }
 
     @Synchronized fun refresh() {
         val pm = context.packageManager
+        apps.value = runCatching { pm.storageApps() }.getOrDefault(emptyList())
         entries.value = resolver.persistedUriPermissions.filter {
             it.isReadPermission && DocumentsContract.isTreeUri(it.uri)
         }.map { grant ->

@@ -2,6 +2,14 @@ package com.dbilgin.dfiles.ui.screens
 
 import android.app.Activity
 import android.content.Intent
+import android.provider.DocumentsContract
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.graphics.drawable.toBitmap
+import com.dbilgin.dfiles.data.storage.StorageApp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -23,10 +31,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun rememberFolderPicker(model: FileViewModel, onOpened: (ConnectedFolder) -> Unit): () -> Unit {
+internal fun rememberFolderPicker(model: FileViewModel, onOpened: (ConnectedFolder) -> Unit): (StorageApp?) -> Unit {
     val scope = rememberCoroutineScope()
     val trees = model.remote.trees
     val owner = LocalLifecycleOwner.current
+    var expected by rememberSaveable { mutableStateOf(emptyArray<String>()) }
+    var requestedLabel by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(owner, trees) {
@@ -42,9 +52,15 @@ internal fun rememberFolderPicker(model: FileViewModel, onOpened: (ConnectedFold
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val authorities = expected
+        expected = emptyArray()
         val data = result.data
         val uri = data?.data
         if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            if (authorities.isNotEmpty() && uri.authority !in authorities) {
+                error = "That folder belongs to a different app. Choose $requestedLabel in the picker menu, or use Add folder to choose any location."
+                return@rememberLauncherForActivityResult
+            }
             scope.launch {
                 try {
                     val folder = withContext(Dispatchers.IO) { trees.connect(uri, data.flags) }
@@ -60,11 +76,16 @@ internal fun rememberFolderPicker(model: FileViewModel, onOpened: (ConnectedFold
         AlertDialog(onDismissRequest = { error = null }, title = { Text("Couldn’t connect folder") },
             text = { Text(it) }, confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } })
     }
-    return {
+    return { app ->
+        expected = app?.authorities?.toTypedArray() ?: emptyArray()
+        requestedLabel = app?.label.orEmpty()
         try {
-            launcher.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION))
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            // An installed app's authority alone isn't a valid EXTRA_INITIAL_URI.
+            if (app != null) intent.putExtra(DocumentsContract.EXTRA_PROMPT, "Choose a folder in ${app.label}")
+            launcher.launch(intent)
         } catch (_: android.content.ActivityNotFoundException) {
             error = "The Android folder picker is unavailable on this device."
         }
@@ -72,21 +93,27 @@ internal fun rememberFolderPicker(model: FileViewModel, onOpened: (ConnectedFold
 }
 
 @Composable
-internal fun ConnectedStorage(model: FileViewModel, connect: () -> Unit, manage: Boolean, open: (ConnectedFolder) -> Unit) {
+internal fun ConnectedStorage(model: FileViewModel, connect: (StorageApp?) -> Unit, manage: Boolean, open: (ConnectedFolder) -> Unit) {
     val trees = model.remote.trees
     val folders by trees.folders.collectAsState()
+    val apps by trees.storageApps.collectAsState()
+    val available = apps.filter { app -> folders.none { it.uri.authority in app.authorities } }
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf<ConnectedFolder?>(null) }
     val context = LocalContext.current
-    Text("Connected storage", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    Text(if (manage || folders.isNotEmpty()) "Connected storage" else "Storage apps", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-    if (manage) Text("Choose a folder from Nextcloud or another app in the Android folder picker.",
+    if (manage) Text("Choose an app, then select it in the Android picker menu to allow access to a folder. You may need to sign in to the app first.",
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)
     folders.forEach { folder ->
+        val app = apps.find { folder.uri.authority in it.authorities }
         ListItem(
-            headlineContent = { Text(folder.name.ifBlank { folder.provider }) },
-            supportingContent = { Text(folder.provider + if (folder.writable) "" else " · Read only") },
-            leadingContent = { Icon(Icons.Default.FolderShared, null) },
+            headlineContent = { Text(app?.label ?: folder.name.ifBlank { folder.provider }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = {
+                val detail = if (app == null) folder.provider else folder.name.ifBlank { "Connected" }
+                Text(detail + if (folder.writable) "" else " · Read only", maxLines = 2, overflow = TextOverflow.Ellipsis)
+            },
+            leadingContent = { StorageIcon(app) },
             trailingContent = {
                 if (manage) IconButton(onClick = { removing = folder }) {
                     Icon(Icons.Default.LinkOff, "Disconnect ${folder.title}")
@@ -95,8 +122,21 @@ internal fun ConnectedStorage(model: FileViewModel, connect: () -> Unit, manage:
             modifier = Modifier.clickable { open(folder) }
         )
     }
-    ListItem(headlineContent = { Text("Connect storage provider") },
-        leadingContent = { Icon(Icons.Default.Add, null) }, modifier = Modifier.clickable(onClick = connect))
+    if (available.isNotEmpty() && (manage || folders.isNotEmpty())) {
+        Text("Available apps", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    }
+    available.forEach { app ->
+        ListItem(
+            headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = { Text("Choose in picker menu") },
+            leadingContent = { StorageIcon(app) },
+            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+            modifier = Modifier.clickable { connect(app) }
+        )
+    }
+    ListItem(headlineContent = { Text("Add folder") },
+        leadingContent = { Icon(Icons.Default.Add, null) }, modifier = Modifier.clickable { connect(null) })
 
     removing?.let { folder ->
         AlertDialog(onDismissRequest = { removing = null }, title = { Text("Disconnect ${folder.title}?") },
@@ -114,4 +154,22 @@ internal fun ConnectedStorage(model: FileViewModel, connect: () -> Unit, manage:
             }) { Text("Disconnect") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } })
     }
+}
+
+@Composable
+private fun StorageIcon(app: StorageApp?) {
+    if (app != null) {
+        val pm = LocalContext.current.packageManager
+        val icon by produceState<ImageBitmap?>(null, app.packageName) {
+            value = null
+            value = withContext(Dispatchers.IO) {
+                runCatching { pm.getApplicationIcon(app.packageName).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+            }
+        }
+        icon?.let {
+            Image(it, null, Modifier.size(28.dp))
+            return
+        }
+    }
+    Icon(if (app == null) Icons.Default.FolderShared else Icons.Default.Cloud, null)
 }
