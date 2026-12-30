@@ -1,5 +1,6 @@
 package com.dbilgin.dfiles.ui.components
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -18,19 +19,29 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.util.OpenTarget
+import com.dbilgin.dfiles.util.fileUri
 import com.dbilgin.dfiles.util.openIn
 import com.dbilgin.dfiles.util.openTargets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenWithSheet(item: FileItem, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var search by remember(item.path) { mutableStateOf("") }
-    val targets by produceState<List<OpenTarget>?>(null, item.path) {
+    OpenWithSheet(item.name, item.mimeType, { context.fileUri(item) }, onDismiss)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OpenWithSheet(name: String, mimeType: String, source: () -> Uri, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var search by remember(name) { mutableStateOf("") }
+    val request by produceState<Pair<Uri, List<OpenTarget>>?>(null, name, mimeType) {
         value = withContext(Dispatchers.IO) {
-            runCatching { context.openTargets(item) }.getOrNull()
+            runCatching {
+                val uri = source()
+                uri to context.openTargets(uri, mimeType)
+            }.getOrNull()
         }
         if (value == null) {
             Toast.makeText(context, "Cannot access this file", Toast.LENGTH_SHORT).show()
@@ -44,7 +55,7 @@ fun OpenWithSheet(item: FileItem, onDismiss: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).imePadding()) {
             Text("Open with", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleLarge)
-            Text(item.name, Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            Text(name, Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             OutlinedTextField(
@@ -56,7 +67,7 @@ fun OpenWithSheet(item: FileItem, onDismiss: () -> Unit) {
                 shape = MaterialTheme.shapes.extraLarge,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
             )
-            val apps = targets
+            val apps = request?.second
             if (apps == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             val visible = apps.orEmpty().filter {
                 it.label.contains(search.trim(), ignoreCase = true) ||
@@ -78,7 +89,7 @@ fun OpenWithSheet(item: FileItem, onDismiss: () -> Unit) {
                     items(group, key = { it.component.packageName }) { app ->
                         AppRow(app) {
                             try {
-                                context.openIn(item, app)
+                                context.openIn(requireNotNull(request).first, app)
                                 onDismiss()
                             } catch (e: Exception) {
                                 Toast.makeText(context, "Could not open this file with ${app.label}", Toast.LENGTH_SHORT).show()

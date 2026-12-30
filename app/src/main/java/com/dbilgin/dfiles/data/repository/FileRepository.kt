@@ -114,7 +114,8 @@ class FileRepository(private val context: Context) {
         path: String,
         sortType: SortType = SortType.NAME,
         sortOrder: SortOrder = SortOrder.ASCENDING,
-        showHidden: Boolean = false
+        showHidden: Boolean = false,
+        includePath: String? = null
     ): List<FileItem> = withContext(Dispatchers.IO) {
         val directory = File(path)
         if (!directory.exists() || !directory.isDirectory) {
@@ -123,7 +124,7 @@ class FileRepository(private val context: Context) {
 
         val files = directory.listFiles()?.toList() ?: emptyList()
         
-        val filteredFiles = if (showHidden) files else files.filter { !it.name.startsWith(".") }
+        val filteredFiles = if (showHidden) files else files.filter { !it.name.startsWith(".") || it.absolutePath == includePath }
         
         val fileItems = filteredFiles.map { FileItem.fromFile(it) }
         

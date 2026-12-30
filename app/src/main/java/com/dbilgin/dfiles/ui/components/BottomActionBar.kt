@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,8 +46,14 @@ fun SelectionActionBar(
         onClear()
     }
 
+    fun open(item: FileItem) {
+        onClear()
+        onOpen(item)
+    }
+
     QuickActionBar(
         name = title,
+        onOpen = single?.let { { open(it) } },
         onDetails = { panel = MenuPanel.DETAILS },
         onShare = ::share,
         onDelete = { panel = MenuPanel.DELETE },
@@ -58,10 +65,7 @@ fun SelectionActionBar(
         MenuPanel.MORE -> FileActionsSheet(
             items = items,
             onDismiss = dismiss,
-            onOpen = {
-                onClear()
-                onOpen(it)
-            },
+            onOpen = ::open,
             onOpenWith = { panel = MenuPanel.OPEN_WITH },
             onRename = { panel = MenuPanel.RENAME },
             onCopy = onCopy,
@@ -96,6 +100,7 @@ fun SelectionActionBar(
 @Composable
 private fun QuickActionBar(
     name: String,
+    onOpen: (() -> Unit)?,
     onDetails: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
@@ -113,6 +118,7 @@ private fun QuickActionBar(
             shadowElevation = 4.dp
         ) {
             Row(Modifier.padding(horizontal = 8.dp)) {
+                if (onOpen != null) QuickAction(Icons.Outlined.OpenInNew, "Open", onOpen)
                 QuickAction(Icons.Outlined.Info, "Details", onDetails)
                 QuickAction(Icons.Outlined.Share, "Share", onShare)
                 QuickAction(Icons.Outlined.Delete, "Delete", onDelete)

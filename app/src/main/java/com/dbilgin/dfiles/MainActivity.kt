@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -27,6 +29,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.dbilgin.dfiles.ui.components.OpenWithSheet
 import com.dbilgin.dfiles.ui.screens.ImageViewerScreen
 import com.dbilgin.dfiles.ui.screens.MainScreen
 import com.dbilgin.dfiles.ui.screens.MainTab
@@ -46,6 +49,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var request by mutableStateOf<Intent?>(null)
+    private var requestNumber by mutableIntStateOf(0)
     private val legacyPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {}
@@ -58,7 +62,7 @@ class MainActivity : ComponentActivity() {
             DfilesTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     request?.let { incoming ->
-                        key(incoming.action, incoming.data, incoming.type, incoming.categories) {
+                        key(requestNumber, incoming.action, incoming.data, incoming.type, incoming.categories) {
                             HandleRequest(incoming)
                         }
                     }
@@ -70,6 +74,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        requestNumber++
         request = intent
     }
 
@@ -93,6 +98,27 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
+
+        val target = if (incoming.action == Intent.ACTION_VIEW && uri != null) {
+            val result by produceState<IncomingFile?>(null, incoming) {
+                value = withContext(Dispatchers.IO) { resolveFile(uri, type) }
+            }
+            when (val file = result ?: return) {
+                is IncomingFile.Local -> file.file
+                is IncomingFile.Shared -> {
+                    OpenWithSheet(file.name, file.mime, { uri }, ::finish)
+                    return
+                }
+                IncomingFile.Unavailable -> {
+                    LaunchedEffect(uri) {
+                        Toast.makeText(this@MainActivity, "File is unavailable or access has expired", Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                    return
+                }
+                IncomingFile.NeedsPermission -> null
+            }
+        } else null
 
         val picker = remember(incoming, type) {
             if (incoming.action == Intent.ACTION_GET_CONTENT || incoming.action == Intent.ACTION_PICK) {
@@ -118,11 +144,31 @@ class MainActivity : ComponentActivity() {
         }
         DfilesNavigation(
             onRequestPermission = ::requestStoragePermission,
-            intent = incoming,
+            incomingFile = target,
+            pendingUri = if (incoming.action == Intent.ACTION_VIEW) uri else null,
             initialTab = start,
             picker = picker,
             onTabSelected = { prefs.edit().putString("lastTab", it.name).apply() }
         )
+    }
+
+    private fun resolveFile(uri: Uri, type: String): IncomingFile {
+        val canBrowse = PermissionUtils.hasStoragePermission(this)
+        if (canBrowse) {
+            PathUtils.browsingTarget(this, uri)?.let { return IncomingFile.Local(it) }
+        }
+        // Only pass on a temporary read grant that the sender actually gave us.
+        val canForward = uri.scheme == "content" && uri.authority != "$packageName.provider" &&
+            checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED
+        if (canForward && type !in setOf("vnd.android.document/directory", "resource/folder", "inode/directory")) {
+            val name = PathUtils.displayName(this, uri)
+            val mime = if (type == FileMimeTypes.BINARY || type == "*/*") {
+                FileMimeTypes.resolve(name.substringAfterLast('.', ""))
+            } else type
+            return IncomingFile.Shared(name, mime)
+        }
+        return if (canBrowse) IncomingFile.Unavailable else IncomingFile.NeedsPermission
     }
 
     private fun returnFile(path: String, mime: String) {
@@ -148,6 +194,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private sealed interface IncomingFile {
+    data class Local(val file: File) : IncomingFile
+    data class Shared(val name: String, val mime: String) : IncomingFile
+    data object NeedsPermission : IncomingFile
+    data object Unavailable : IncomingFile
+}
+
 private fun Intent.requestType(context: Context): String {
     val declared = type?.substringBefore(';')?.trim()?.lowercase()
     if (action != Intent.ACTION_PICK && action != Intent.ACTION_VIEW) return declared ?: "*/*"
@@ -162,7 +215,8 @@ private fun Intent.requestType(context: Context): String {
 @Composable
 private fun DfilesNavigation(
     onRequestPermission: () -> Unit,
-    intent: Intent,
+    incomingFile: File?,
+    pendingUri: Uri?,
     initialTab: MainTab,
     picker: Picker?,
     onTabSelected: (MainTab) -> Unit
@@ -189,14 +243,23 @@ private fun DfilesNavigation(
         }
 
         composable(startRoute) {
-            var pendingFolder by rememberSaveable { mutableStateOf(intent.action == Intent.ACTION_VIEW) }
-            if (pendingFolder) {
-                LaunchedEffect(intent) {
-                    val folder = withContext(Dispatchers.IO) {
-                        PathUtils.browsingFolder(context, intent)
+            var opened by rememberSaveable { mutableStateOf(false) }
+            if (pendingUri != null && (!opened || viewModel.fileListState.value.currentPath.isEmpty())) {
+                LaunchedEffect(pendingUri) {
+                    // Resolve again after returning from the storage permission screen.
+                    val file = incomingFile ?: withContext(Dispatchers.IO) {
+                        PathUtils.browsingTarget(context, pendingUri)
                     }
-                    viewModel.loadFiles(folder ?: viewModel.getInternalStoragePath())
-                    pendingFolder = false
+                    viewModel.stopSearch()
+                    when {
+                        file == null -> {
+                            Toast.makeText(context, "File is no longer available", Toast.LENGTH_LONG).show()
+                            viewModel.loadFiles(viewModel.getInternalStoragePath())
+                        }
+                        file.isDirectory -> viewModel.loadFiles(file.path)
+                        else -> viewModel.loadFiles(file.parentFile!!.path, selectPath = file.path)
+                    }
+                    opened = true
                 }
                 return@composable
             }

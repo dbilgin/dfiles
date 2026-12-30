@@ -8,6 +8,8 @@ import com.dbilgin.dfiles.data.model.SortOrder
 import com.dbilgin.dfiles.data.model.SortType
 import com.dbilgin.dfiles.data.repository.FileRepository
 import com.dbilgin.dfiles.util.FileListPreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,8 +134,12 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadFiles(path: String) {
-        viewModelScope.launch {
+    private var loadingFiles: Job? = null
+
+    fun loadFiles(path: String, selectPath: String? = null) {
+        loadingFiles?.cancel()
+        clearSelection()
+        loadingFiles = viewModelScope.launch {
             _fileListState.value = _fileListState.value.copy(
                 currentPath = path,
                 isLoading = true,
@@ -145,21 +151,28 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                     path = path,
                     sortType = _fileListState.value.sortType,
                     sortOrder = _fileListState.value.sortOrder,
-                    showHidden = _fileListState.value.showHidden
+                    showHidden = _fileListState.value.showHidden,
+                    includePath = selectPath
                 )
                 _fileListState.value = _fileListState.value.copy(
                     files = files,
                     isLoading = false
                 )
+                if (selectPath != null) {
+                    if (files.any { it.path == selectPath && !it.isDirectory }) {
+                        _selectionState.value = SelectionState(selectedFiles = setOf(selectPath), isSelectionMode = true)
+                    } else {
+                        _operationResult.value = OperationResult.Error("File is no longer available")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _fileListState.value = _fileListState.value.copy(
                     isLoading = false,
                     error = e.message ?: "Failed to load files"
                 )
             }
-            
-            // Clear selection when navigating
-            clearSelection()
         }
     }
 

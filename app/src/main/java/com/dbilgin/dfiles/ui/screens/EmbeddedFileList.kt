@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -172,8 +174,16 @@ fun EmbeddedFileList(
                     }
                 }
                 else -> {
+                    // Only position a newly opened directory. Subsequent taps keep the scroll position.
+                    val initialIndex = remember {
+                        val target = selectionState.selectedFiles.singleOrNull()
+                        if (target == null) 0 else displayedFiles.indexOfFirst { it.path == target }.coerceAtLeast(0)
+                    }
                     if (fileListState.viewMode == ViewMode.LIST) {
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                             items(displayedFiles, key = { it.path }) { fileItem ->
                                 FileItemRow(
                                     fileItem = fileItem,
@@ -191,6 +201,7 @@ fun EmbeddedFileList(
                         }
                     } else {
                         LazyVerticalGrid(
+                            state = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex),
                             columns = GridCells.Adaptive(100.dp),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(8.dp),

@@ -30,7 +30,7 @@ private fun viewIntent(uri: Uri, type: String) = Intent(Intent.ACTION_VIEW)
     .setDataAndType(uri, type)
     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
-private fun Context.fileUri(item: FileItem): Uri {
+internal fun Context.fileUri(item: FileItem): Uri {
     val file = File(item.path)
     require(file.isFile)
     return FileProvider.getUriForFile(this, "$packageName.provider", file)
@@ -48,8 +48,7 @@ private fun aliases(type: String): List<String> = when (type) {
 }
 
 /** One row per app. Prefer its exact file handler over aliases and generic activities. */
-fun Context.openTargets(item: FileItem): List<OpenTarget> {
-    val uri = fileUri(item)
+fun Context.openTargets(uri: Uri, mimeType: String): List<OpenTarget> {
     val pm = packageManager
     val targets = linkedMapOf<String, OpenTarget>()
 
@@ -62,7 +61,7 @@ fun Context.openTargets(item: FileItem): List<OpenTarget> {
         targets[pkg] = OpenTarget(label, ComponentName(pkg, activity.name), type, suggested)
     }
 
-    val types = listOf(item.mimeType) + aliases(item.mimeType)
+    val types = listOf(mimeType) + aliases(mimeType)
     for (type in types) {
         pm.queryIntentActivities(viewIntent(uri, type), PackageManager.MATCH_DEFAULT_ONLY)
             .forEach { add(it, type, type != FileMimeTypes.BINARY) }
@@ -75,12 +74,12 @@ fun Context.openTargets(item: FileItem): List<OpenTarget> {
     }
     // Apps without declared file associations can still be tried explicitly.
     val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    pm.queryIntentActivities(launcher, 0).forEach { add(it, item.mimeType, false) }
+    pm.queryIntentActivities(launcher, 0).forEach { add(it, mimeType, false) }
     return targets.values.sortedWith(compareByDescending<OpenTarget> { it.suggested }
         .thenBy { it.label.lowercase() })
 }
 
-fun Context.openIn(item: FileItem, target: OpenTarget) {
+fun Context.openIn(uri: Uri, target: OpenTarget) {
     // Always deliver a file view request, never just launch the app's home screen.
-    startActivity(viewIntent(fileUri(item), target.type).setComponent(target.component))
+    startActivity(viewIntent(uri, target.type).setComponent(target.component))
 }
