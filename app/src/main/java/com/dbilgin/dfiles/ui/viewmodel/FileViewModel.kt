@@ -30,6 +30,7 @@ data class ClipboardState(
 data class FileListState(
     val currentPath: String = "",
     val files: List<FileItem> = emptyList(),
+    val revealIndex: Int? = null,
     val isLoading: Boolean = false,
     val error: String? = null,
     val sortType: SortType = SortType.NAME,
@@ -142,6 +143,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         loadingFiles = viewModelScope.launch {
             _fileListState.value = _fileListState.value.copy(
                 currentPath = path,
+                revealIndex = null,
                 isLoading = true,
                 error = null
             )
@@ -154,12 +156,16 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                     showHidden = _fileListState.value.showHidden,
                     includePath = selectPath
                 )
+                val revealIndex = selectPath?.let { target ->
+                    files.indexOfFirst { it.path == target && !it.isDirectory }.takeIf { it >= 0 }
+                }
                 _fileListState.value = _fileListState.value.copy(
                     files = files,
-                    isLoading = false
+                    isLoading = false,
+                    revealIndex = revealIndex
                 )
                 if (selectPath != null) {
-                    if (files.any { it.path == selectPath && !it.isDirectory }) {
+                    if (revealIndex != null) {
                         _selectionState.value = SelectionState(selectedFiles = setOf(selectPath), isSelectionMode = true)
                     } else {
                         _operationResult.value = OperationResult.Error("File is no longer available")
@@ -174,6 +180,10 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun onFileRevealed() {
+        _fileListState.value = _fileListState.value.copy(revealIndex = null)
     }
 
     fun refreshCurrentDirectory() {

@@ -51,7 +51,12 @@ private fun aliases(type: String): List<String> = when (type) {
 }
 
 /** One row per app. Prefer its exact file handler over aliases and generic activities. */
-fun Context.openTargets(uri: Uri, mimeType: String, includeAllApps: Boolean): List<OpenTarget> {
+fun Context.openTargets(
+    uri: Uri,
+    mimeType: String,
+    includeAllApps: Boolean,
+    onlyPackage: String? = null
+): List<OpenTarget> {
     val pm = packageManager
     val targets = linkedMapOf<String, OpenTarget>()
 
@@ -69,7 +74,7 @@ fun Context.openTargets(uri: Uri, mimeType: String, includeAllApps: Boolean): Li
     // An ACTION_VIEW match can also be a catch-all file manager. Only suggest
     // declared handlers for this format, then allow media and plain-text viewers.
     val matches = types.flatMap { type ->
-        pm.queryIntentActivities(viewIntent(uri, type), flags).map { it to type }
+        pm.queryIntentActivities(viewIntent(uri, type).setPackage(onlyPackage), flags).map { it to type }
     }
     for ((info, type) in matches) {
         if (type != FileMimeTypes.BINARY && type != "*/*" &&
@@ -86,13 +91,14 @@ fun Context.openTargets(uri: Uri, mimeType: String, includeAllApps: Boolean): Li
     if (!includeAllApps) return targets.values.sortedBy { it.label.lowercase() }
 
     for ((info, type) in matches) add(info, type, false)
+    if (onlyPackage != null && onlyPackage in targets) return targets.values.toList()
     // Query without restricting the extension. Ignore Android database row handlers.
-    pm.queryIntentActivities(viewIntent(uri, "*/*"), flags).forEach { info ->
+    pm.queryIntentActivities(viewIntent(uri, "*/*").setPackage(onlyPackage), flags).forEach { info ->
         val filters = info.filter?.typesIterator()?.asSequence().orEmpty()
         if (filters.any { !it.startsWith("vnd.android.cursor") }) add(info, "*/*", false)
     }
     // Apps without declared file associations can still be tried explicitly.
-    val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(onlyPackage)
     pm.queryIntentActivities(launcher, 0).forEach { add(it, mimeType, false) }
     return targets.values.sortedWith(compareByDescending<OpenTarget> { it.suggested }
         .thenBy { it.label.lowercase() })

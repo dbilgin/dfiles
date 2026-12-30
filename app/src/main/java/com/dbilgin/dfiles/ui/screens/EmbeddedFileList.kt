@@ -26,6 +26,7 @@ import com.dbilgin.dfiles.Picker
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import com.dbilgin.dfiles.ui.viewmodel.OperationResult
 import com.dbilgin.dfiles.ui.viewmodel.ViewMode
+import com.dbilgin.dfiles.util.FileAppDefaults
 import com.dbilgin.dfiles.util.FileUtils
 import java.io.File
 
@@ -172,14 +173,22 @@ fun EmbeddedFileList(
                     }
                 }
                 else -> {
-                    // Only position a newly opened directory. Subsequent taps keep the scroll position.
-                    val initialIndex = remember {
-                        val target = selectionState.selectedFiles.singleOrNull()
-                        if (target == null) 0 else displayedFiles.indexOfFirst { it.path == target }.coerceAtLeast(0)
+                    // A fast reload can finish before Compose observes the loading screen.
+                    // Consume the explicit reveal request even if the existing list was reused.
+                    val revealIndex = fileListState.revealIndex
+                    val listState = rememberLazyListState(initialFirstVisibleItemIndex = revealIndex ?: 0)
+                    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = revealIndex ?: 0)
+                    val listMode = fileListState.viewMode == ViewMode.LIST
+                    LaunchedEffect(revealIndex, listMode) {
+                        if (revealIndex != null) {
+                            if (listMode) listState.scrollToItem(revealIndex)
+                            else gridState.scrollToItem(revealIndex)
+                            viewModel.onFileRevealed()
+                        }
                     }
-                    if (fileListState.viewMode == ViewMode.LIST) {
+                    if (listMode) {
                         LazyColumn(
-                            state = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex),
+                            state = listState,
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(displayedFiles, key = { it.path }) { fileItem ->
@@ -199,7 +208,7 @@ fun EmbeddedFileList(
                         }
                     } else {
                         LazyVerticalGrid(
-                            state = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex),
+                            state = gridState,
                             columns = GridCells.Adaptive(100.dp),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(8.dp),
@@ -310,6 +319,11 @@ private fun handleFileOpen(
     when {
         fileItem.isDirectory -> {
             viewModel.loadFiles(fileItem.path)
+        }
+        // An explicit choice in Open with takes precedence over a built-in viewer in Files.
+        (fileItem.canPreviewImage || fileItem.canPreviewVideo || fileItem.isApk) &&
+            FileAppDefaults(context).get(FileAppDefaults.key(fileItem.name, fileItem.mimeType)) != null -> {
+            onSuggestApps(fileItem)
         }
         fileItem.canPreviewImage -> {
             val parentFile = File(fileItem.path).parentFile

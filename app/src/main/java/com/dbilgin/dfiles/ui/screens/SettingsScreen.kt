@@ -26,6 +26,11 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
 import com.dbilgin.dfiles.R
+import com.dbilgin.dfiles.util.FileAppDefaults
+import com.dbilgin.dfiles.ui.components.DefaultAppSheet
 
 private const val GITHUB_URL = "https://github.com/dbilgin/dfiles"
 
@@ -96,6 +103,9 @@ fun SettingsScreen() {
 
             Spacer(modifier = Modifier.height(28.dp))
 
+            FileDefaultsCard()
+            Spacer(modifier = Modifier.height(16.dp))
+
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Files and Gallery", style = MaterialTheme.typography.titleMedium)
@@ -103,7 +113,7 @@ fun SettingsScreen() {
                     Text("When Android asks how to open a file, choose dfiles and tap Always if available. Some apps use the system picker.")
                 }
                 ListItem(
-                    headlineContent = { Text("Default apps") },
+                    headlineContent = { Text("Android default apps") },
                     trailingContent = { Icon(Icons.Filled.OpenInNew, null) },
                     modifier = Modifier.clickable {
                         val defaults = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
@@ -170,4 +180,61 @@ fun SettingsScreen() {
             }
         }
     }
+}
+
+@Composable
+private fun FileDefaultsCard() {
+    val context = LocalContext.current
+    val defaults = remember(context) { FileAppDefaults(context) }
+    var entries by remember(defaults) { mutableStateOf(defaults.entries()) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    editing?.let { type ->
+        DefaultAppSheet(
+            typeKey = type,
+            savedPackage = entries.getValue(type),
+            onSave = { pkg ->
+                defaults.set(type, pkg)
+                entries = defaults.entries()
+                editing = null
+            },
+            onDismiss = { editing = null }
+        )
+    }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Default apps for files", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Choose Always when opening a file. These choices apply only in dfiles."
+            )
+        }
+        entries.forEach { (type, pkg) ->
+            val label = remember(pkg) {
+                runCatching {
+                    val pm = context.packageManager
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg)
+            }
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text(fileTypeLabel(type)) },
+                supportingContent = { Text(label) },
+                trailingContent = {
+                    Row {
+                        TextButton(onClick = { editing = type }) { Text("Change") }
+                        TextButton(onClick = {
+                            defaults.clear(type)
+                            entries = entries - type
+                        }) { Text("Clear") }
+                    }
+                }
+            )
+        }
+    }
+}
+
+private fun fileTypeLabel(type: String): String = when (type) {
+    "application/pdf" -> "PDF"
+    "text/calendar" -> "Calendar (.ics)"
+    "text/plain" -> "Plain text"
+    else -> android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.uppercase() ?: type
 }

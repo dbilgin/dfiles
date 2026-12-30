@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.dbilgin.dfiles.ui.screens.MainScreen
 import com.dbilgin.dfiles.ui.theme.DfilesTheme
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
+import com.dbilgin.dfiles.util.FileAppDefaults
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -168,6 +169,26 @@ class SelectionMenuTest {
         compose.onNodeWithText("Search apps").assertIsDisplayed()
         compose.onNodeWithText("text/plain", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Suggested apps").assertDoesNotExist()
+    }
+
+    @Test fun unavailableDefaultFallsBackToSuggestionsAndIsCleared() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val defaults = FileAppDefaults(app)
+        val type = ".dfilestest"
+        val previous = defaults.get(type)
+        try {
+            defaults.set(type, "missing.dfiles.test.reader")
+            File(directory, "document.dfilestest").createNewFile()
+            compose.runOnIdle { model.refreshCurrentDirectory() }
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithText("document.dfilestest").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("document.dfilestest").performClick()
+            assertSuggestions("application/octet-stream")
+            assertEquals(null, defaults.get(type))
+        } finally {
+            if (previous != null) defaults.set(type, previous) else defaults.clear(type)
+        }
     }
 
     @Test fun batchActionsApplyToAllSelectedItems() {
