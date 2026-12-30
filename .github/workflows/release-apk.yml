@@ -25,6 +25,11 @@ jobs:
       - name: Test release retention
         run: python3 -m unittest discover -s .github/scripts
 
+      - name: Use Java 21 for Gradle, signing and cache cleanup
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           gradle-version: '8.5'
@@ -37,7 +42,6 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
           # The last manually published version (2.1) used versionCode 21.
           gradle --no-daemon :app:assembleRelease \
             "-PVERSION_NAME=${RELEASE_TAG:-ci-test}" \
