@@ -39,8 +39,11 @@ internal interface Volume : Closeable {
     }
 }
 
-internal class SftpVolume(private val connection: Connection) : Volume {
-    private val channel = connection.channel
+internal class SftpVolume(
+    private val connection: Connection,
+    private val release: () -> Unit = connection::close
+) : Volume {
+    private val channel = connection.openChannel()
     private fun raw(path: String) = connection.server.remotePath(path)
     private fun escaped(path: String) = literal(raw(path))
     private fun entry(path: String, attrs: SftpATTRS): FileItem {
@@ -78,10 +81,12 @@ internal class SftpVolume(private val connection: Connection) : Volume {
     }
     override fun read(path: String): InputStream = channel.get(escaped(path))
     override fun write(path: String): OutputStream = channel.put(escaped(path))
-    override fun close() = connection.close()
+    override fun close() {
+        try { channel.disconnect() } finally { release() }
+    }
 }
 
-private object Device : Volume {
+internal object Device : Volume {
     override fun children(path: String) = checkNotNull(File(path).listFiles()) { "Cannot read folder" }.map {
         checkNotNull(stat(it.path))
     }
@@ -100,9 +105,6 @@ private object Device : Volume {
     override fun write(path: String): OutputStream = Files.newOutputStream(File(path).toPath(), StandardOpenOption.CREATE_NEW)
     override fun close() = Unit
 }
-
-internal fun ServerStore.volume(path: String): Volume =
-    if (path.serverRoot() == null) Device else SftpVolume(connect(path))
 
 data class Progress(val name: String, val done: Long = 0, val size: Long = 0)
 

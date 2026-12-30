@@ -94,9 +94,4 @@ class ServerStore(context: Context) {
 
     fun server(path: String) = profiles.value.find { it.root == path.serverRoot() }
 
-    internal fun connect(path: String): Connection {
-        val profile = requireNotNull(server(path)) { "Server removed" }
-        val auth = requireNotNull(credentials(profile)) { "Select this server again to sign in" }
-        return Connection(profile, auth)
-    }
 }

@@ -7,9 +7,8 @@ import android.provider.DocumentsContract
 import com.dbilgin.dfiles.data.storage.readProviderCursor
 import androidx.test.platform.app.InstrumentationRegistry
 import com.dbilgin.dfiles.data.model.FileItem
-import com.dbilgin.dfiles.data.sftp.ServerStore
+import com.dbilgin.dfiles.data.sftp.Device
 import com.dbilgin.dfiles.data.sftp.Transfers
-import com.dbilgin.dfiles.data.sftp.volume
 import com.dbilgin.dfiles.data.storage.ConnectedFolders
 import com.dbilgin.dfiles.data.storage.DocumentVolume
 import com.dbilgin.dfiles.data.storage.TreePath
@@ -67,7 +66,7 @@ class ConnectedStorageTest {
         assertTrue(tree.stat(root)!!.canCreate)
         val work = File(app.cacheDir, UUID.randomUUID().toString()).apply { mkdir() }
         val source = File(work, "example ü 100%.txt").apply { writeText("Cloud transfer") }
-        val local = ServerStore(app).volume(work.path)
+        val local = Device
         val transfer = Transfers(Job()) {}
         val testName = "test-" + UUID.randomUUID()
         tree.mkdir(tree.child(root, testName))

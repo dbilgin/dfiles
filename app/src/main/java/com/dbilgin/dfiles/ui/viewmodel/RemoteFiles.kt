@@ -15,7 +15,18 @@ data class CachedFiles(val action: RemoteAction, val files: List<FileItem>)
 class RemoteFiles(application: Application, private val scope: CoroutineScope) {
     val store = ServerStore(application)
     val trees = ConnectedFolders(application)
-    internal fun volume(path: String): Volume = if (path.startsWith("saf://")) trees.volume(path) else store.volume(path)
+    internal val sessions = SftpSessions(scope)
+    internal suspend fun volume(path: String): Volume {
+        if (path.startsWith("saf://")) return trees.volume(path)
+        if (path.serverRoot() == null) return Device
+        val profile = requireNotNull(store.server(path)) { "Server removed" }
+        val auth = requireNotNull(store.credentials(profile)) { "Select this server again to sign in" }
+        return sessions.open(profile, auth)
+    }
+
+    internal fun discardTest(id: String, credentials: Credentials) {
+        scope.launch(Dispatchers.IO) { sessions.forget(id, credentials) }
+    }
 
     val progress = MutableStateFlow<Progress?>(null)
     val error = MutableStateFlow<String?>(null)

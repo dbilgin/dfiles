@@ -94,6 +94,8 @@ fun MainScreen(
         viewModel.loadFiles(it.root)
     }
 
+    VerificationDialog(viewModel)
+
     Box(Modifier.fillMaxSize().navigationBarsPadding()) {
         when (selectedTab) {
             MainTab.FILES -> FilesTabContent(

@@ -80,10 +80,25 @@ internal fun literal(path: String) = buildString {
     }
 }
 
-internal class Connection(val server: Server, credentials: Credentials) : Closeable {
+internal class Connection(
+    val server: Server,
+    credentials: Credentials,
+    askCode: () -> String? = { null }
+) : Closeable {
     private val client = JSch()
     private val session = client.getSession(server.username, server.host, server.port)
-    val channel: ChannelSftp
+    val connected get() = session.isConnected
+
+    fun openChannel(): ChannelSftp {
+        val channel = session.openChannel("sftp") as ChannelSftp
+        try {
+            channel.connect(12_000)
+            return channel
+        } catch (e: Exception) {
+            channel.disconnect()
+            throw e
+        }
+    }
 
     init {
         var rejected: IOException? = null
@@ -97,23 +112,35 @@ internal class Connection(val server: Server, credentials: Credentials) : Closea
                 return HostKeyRepository.CHANGED
             }
         }
+        val login = InteractiveLogin(if (server.useKey) null else credentials.password, askCode)
         try {
+            session.userInfo = login
+            session.setConfig("MaxAuthTries", "1")
             session.setConfig("StrictHostKeyChecking", "yes")
             if (server.useKey) {
                 val key = requireNotNull(credentials.privateKey) { "Choose an SSH private key" }
                 client.addIdentity("dfiles", key.copyOf(), null, credentials.password.takeIf { it.isNotEmpty() }?.toByteArray())
-                session.setConfig("PreferredAuthentications", "publickey")
+                session.setConfig("PreferredAuthentications", "publickey,keyboard-interactive")
             } else {
                 require(credentials.password.isNotEmpty()) { "Enter your password" }
-                session.setPassword(credentials.password.toByteArray())
-                session.setConfig("PreferredAuthentications", "password")
+                session.setConfig("PreferredAuthentications", "keyboard-interactive,password")
             }
             session.timeout = 20_000
             session.connect(12_000)
-            channel = (session.openChannel("sftp") as ChannelSftp).apply { connect(12_000) }
+            login.failure?.let { throw IOException(it) }
+            session.serverAliveInterval = 20_000
+            session.serverAliveCountMax = 2
         } catch (e: Exception) {
             close()
-            throw rejected ?: e
+            rejected?.let { throw it }
+            login.failure?.let { throw IOException(it) }
+            if (login.askedForCode && e is JSchException && e.message.orEmpty().contains("auth", true)) {
+                throw IOException("Sign-in failed. Check your credentials and try a fresh verification code.")
+            }
+            throw e
+        } finally {
+            session.userInfo = null
+            client.removeAllIdentity()
         }
     }
 

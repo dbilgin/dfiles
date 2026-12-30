@@ -64,7 +64,10 @@ internal fun ServerList(model: FileViewModel, settings: Boolean, onSelect: (Serv
                     removing = null
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) { model.remote.store.save(server, null) }
+                            withContext(Dispatchers.IO) {
+                                model.remote.store.save(server, null)
+                                model.remote.sessions.forget(server.id)
+                            }
                             model.forgetLocation(server)
                         } catch (e: Exception) { failure = e.sftpMessage() }
                     }
@@ -87,6 +90,12 @@ internal fun ServerEditor(existing: Server?, model: FileViewModel, onDismiss: ()
     var useKey by remember { mutableStateOf(existing?.useKey ?: false) }
     var password by remember { mutableStateOf("") }
     var key by remember { mutableStateOf<ByteArray?>(null) }
+    val profileId = remember { existing?.id ?: java.util.UUID.randomUUID().toString() }
+    val auth = remember(password, useKey, key) { Credentials(password, if (useKey) key else null) }
+    var saved by remember { mutableStateOf(false) }
+    DisposableEffect(auth) {
+        onDispose { if (!saved) model.remote.discardTest(profileId, auth) }
+    }
     var persist by remember { mutableStateOf(existing?.remember ?: false) }
     var pin by remember(host, port) {
         mutableStateOf(existing?.takeIf { it.host == host.trim() && it.port == port.toIntOrNull() }?.fingerprint.orEmpty())
@@ -134,18 +143,17 @@ internal fun ServerEditor(existing: Server?, model: FileViewModel, onDismiss: ()
         error = null
         scope.launch {
             try {
-                val server = Server(name = name.trim().ifBlank { host.trim() }, host = host.trim(),
+                val server = Server(id = profileId, name = name.trim().ifBlank { host.trim() }, host = host.trim(),
                     port = port.toIntOrNull() ?: 0, username = username.trim(), directory = directory.trim().ifEmpty { "/" },
                     useKey = useKey, remember = persist, fingerprint = pin)
-                    .let { if (existing == null) it else it.copy(id = existing.id) }
-                val auth = Credentials(password, if (useKey) key else null)
                 try {
                     withContext(Dispatchers.IO) {
-                        SftpVolume(Connection(server, auth)).use { it.children(server.root) }
+                        model.remote.sessions.open(server, auth).use { it.children(server.root) }
                         ensureActive()
                         if (save) model.remote.store.save(server, auth)
                     }
                     if (save) {
+                        saved = true
                         existing?.let { model.forgetLocation(it) }
                         onSaved(server)
                     } else tested = true
@@ -196,6 +204,8 @@ internal fun ServerEditor(existing: Server?, model: FileViewModel, onDismiss: ()
                     }
                     Text(if (persist) "Encrypted on this device using Android Keystore."
                         else "You’ll sign in again when you restart dfiles.", style = MaterialTheme.typography.bodySmall)
+                    Text("If the server requests a verification code, you’ll enter it during sign-in. Codes are never saved.",
+                        style = MaterialTheme.typography.bodySmall)
                     if (pin.isNotEmpty()) SelectionContainer {
                         Text("Trusted SSH fingerprint\n$pin", style = MaterialTheme.typography.bodySmall)
                     }
@@ -249,4 +259,34 @@ internal fun TransferDialog(model: FileViewModel) {
                 TextButton(onClick = { remote.retry() }) { Text("Retry") }
             }, dismissButton = { TextButton(onClick = ::close) { Text("Close") } })
     }
+}
+
+@Composable
+internal fun VerificationDialog(model: FileViewModel) {
+    val challenge by model.remote.sessions.challenge.collectAsState()
+    val request = challenge ?: return
+    var code by remember(request) { mutableStateOf("") }
+    fun complete(answer: String?) {
+        code = ""
+        request.respond(answer)
+    }
+    AlertDialog(
+        onDismissRequest = { complete(null) },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text("SFTP verification") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(request.address)
+                Text("Enter the current code from your authenticator app.")
+                OutlinedTextField(code, { code = it.trim() }, Modifier.fillMaxWidth(),
+                    label = { Text("Verification code") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+            }
+        },
+        confirmButton = {
+            Button(onClick = { complete(code) }, enabled = code.isNotBlank()) { Text("Verify") }
+        },
+        dismissButton = { TextButton(onClick = { complete(null) }) { Text("Cancel") } }
+    )
 }

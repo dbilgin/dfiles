@@ -9,20 +9,53 @@ import asyncssh
 
 
 class Fixture(asyncssh.SSHServer):
+    def connection_made(self, conn):
+        self.username = None
+        self.first_factor = False
+        # The fixture needs SSH partial success after AsyncSSH verifies the key
+        # signature. Its server API doesn't otherwise expose multi-step sign-in.
+        complete = conn.send_userauth_success
+
+        async def finish_factor():
+            if self.username == "key-otp" and not self.first_factor:
+                self.first_factor = True
+                conn.send_userauth_failure(True)
+            else:
+                await complete()
+
+        conn.send_userauth_success = finish_factor
+
     def begin_auth(self, username):
+        self.username = username
         return True
 
     def password_auth_supported(self):
-        return True
+        return self.username in ("tester", "password-otp")
 
     def public_key_auth_supported(self):
-        return True
+        return self.username in ("tester", "key-otp") and not self.first_factor
+
+    def kbdint_auth_supported(self):
+        return self.username == "password-otp" or (self.username == "key-otp" and self.first_factor)
+
+    def get_kbdint_challenge(self, username, lang, submethods):
+        prompt = "Authentication code: " if self.first_factor else "Password: "
+        return "", "", "en-US", [(prompt, False)]
+
+    def validate_kbdint_response(self, username, responses):
+        if self.first_factor:
+            return list(responses) == ["012345"]
+        if username == "password-otp" and list(responses) == ["fixture"]:
+            self.first_factor = True
+            return self.get_kbdint_challenge(username, "", "")
+        return False
 
     def validate_password(self, username, password):
-        return username == "tester" and password == "fixture"
+        # Offer plain password as well, so an incorrect code must not fall back.
+        return username in ("tester", "password-otp") and password == "fixture"
 
     def validate_public_key(self, username, key):
-        return username == "tester" and key == identity.convert_to_public()
+        return username in ("tester", "key-otp") and key == identity.convert_to_public()
 
 
 def adb(*args, **kwargs):
@@ -52,7 +85,7 @@ async def main():
                     "com.dbilgin.dfiles.test/androidx.test.runner.AndroidJUnitRunner",
                     stdout=subprocess.PIPE, text=True)
                 print(result.stdout)
-                if "OK (2 tests)" not in result.stdout:
+                if "OK (5 tests)" not in result.stdout:
                     sys.exit("SFTP fixture failed")
             finally:
                 adb("reverse", "--remove", port)

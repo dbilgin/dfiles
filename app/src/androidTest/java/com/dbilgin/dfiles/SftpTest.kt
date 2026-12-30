@@ -10,7 +10,9 @@ import com.dbilgin.dfiles.data.sftp.*
 import com.dbilgin.dfiles.ui.screens.MainScreen
 import com.dbilgin.dfiles.ui.theme.DfilesTheme
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
@@ -46,7 +48,7 @@ class SftpTest {
         } catch (_: ChangedHostKey) { }
         val privateKey = File(app.cacheDir, "fixture-key").readBytes()
         Connection(pinned.copy(useKey = true), Credentials("fixture", privateKey)).use {
-            assertTrue(it.channel.isConnected)
+            it.openChannel().apply { assertTrue(isConnected); disconnect() }
         }
         val store = ServerStore(app)
         store.load()
@@ -60,10 +62,10 @@ class SftpTest {
             File(local, "file*?.txt").writeBytes(bytes)
             File(local, "file01.txt").writeText("Keep")
             val transfer = Transfers(Job()) {}
-            reloaded.volume(pinned.root).use { remote ->
+            SftpVolume(Connection(pinned, reloaded.credentials(pinned)!!)).use { remote ->
                 val path = pinned.root + "/" + dir.name
                 remote.mkdir(path)
-                val device = store.volume(dir.path)
+                val device = Device
                 val cancel = Job()
                 try {
                     Transfers(cancel) { if (it.done > 0) cancel.cancel() }
@@ -92,7 +94,51 @@ class SftpTest {
         } finally { store.save(pinned, null) }
     }
 
-    @Test fun addBrowseAndRemove() {
+    @Test fun keyThenCodeAndSessionExpiry() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val sessions = SftpSessions(scope, idleMillis = 2000)
+        val profile = verified().copy(username = "key-otp", useKey = true)
+        val credentials = Credentials("fixture", File(app.cacheDir, "fixture-key").readBytes())
+        suspend fun signIn() {
+            val result = async(Dispatchers.IO) {
+                sessions.open(profile, credentials).use { it.children(profile.root) }
+            }
+            val request = withTimeout(12_000) { sessions.challenge.filterNotNull().first() }
+            assertEquals(profile.address, request.address)
+            request.respond("012345")
+            assertEquals("docs", result.await().single().name)
+            assertNull(sessions.challenge.value)
+        }
+        try {
+            signIn()
+            withTimeout(5_000) {
+                sessions.open(profile, credentials).use {
+                    assertEquals("hello.txt", it.children(profile.root + "/docs").single().name)
+                }
+            }
+            delay(2600)
+            signIn()
+        } finally { scope.cancel() }
+    }
+
+    @Test fun cancelledAndIncorrectCodeDoNotFallBack() {
+        val profile = verified().copy(username = "password-otp")
+        for (code in listOf(null, "123456")) {
+            var requests = 0
+            try {
+                Connection(profile, auth) { ++requests; code }.close()
+                fail("Invalid or cancelled sign-in succeeded")
+            } catch (e: java.io.IOException) {
+                assertTrue(e.message.orEmpty().contains(if (code == null) "cancelled" else "fresh"))
+            }
+            assertEquals(1, requests)
+        }
+    }
+
+    @Test fun addBrowseAndRemove() = browse("tester")
+    @Test fun interactivePasswordAndCode() = browse("password-otp")
+
+    private fun browse(username: String) {
         lateinit var model: FileViewModel
         compose.setContent {
             DfilesTheme {
@@ -108,13 +154,21 @@ class SftpTest {
         tap("Settings")
         tap("Add SFTP server")
         val fields = compose.onAllNodes(hasSetTextAction())
-        listOf("Fixture", server.host, "19222", "tester", "fixture", "/docs").forEachIndexed { i, text ->
+        listOf("Fixture", server.host, "19222", username, "fixture", "/docs").forEachIndexed { i, text ->
             fields[i].performScrollTo().performTextReplacement(text)
         }
-        compose.onNodeWithText("Save").performClick()
+        val interactive = username == "password-otp"
+        tap(if (interactive) "Test" else "Save")
         wait("Trust and connect")
         compose.onNodeWithText(InstrumentationRegistry.getArguments().getString("fingerprint")!!, substring = true).assertExists()
         compose.onNodeWithText("Trust and connect").performClick()
+        if (interactive) {
+            wait("Verification code")
+            compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("012345")
+            tap("Verify")
+            wait("Connection successful")
+            tap("Save")
+        }
         wait("hello.txt")
         assertTrue(model.fileListState.value.currentPath.startsWith("sftp://"))
         tap("hello.txt")

@@ -66,6 +66,15 @@ Use **Test** or **Save** and compare the SHA-256 host key fingerprint with the s
 before trusting it. A changed key blocks the connection. Verify the change independently before removing
 and re-adding the profile. No server, password or API key is bundled in the app.
 
+If the server uses SSH keyboard-interactive verification, dfiles prompts for an authenticator
+code after the password or SSH key. This includes SFTPGo's built-in two-factor prompts. Enter
+the current code in the verification dialog. Codes are never saved. A cancelled or rejected
+challenge stops the login. Try again with a fresh code.
+
+dfiles reuses a verified SSH session while browsing and transferring files. A new login may
+be required after five minutes of inactivity, a dropped connection or an app restart.
+**Remember credentials** does not skip two-factor authentication.
+
 Profiles are encrypted using Android Keystore and excluded from backups. **Remember credentials**
 also saves the password or imported private key and passphrase in that encrypted file.
 With this option off, sign in again when reopening the profile after a restart.
@@ -87,7 +96,8 @@ On a disposable Android emulator, install the debug app and debug test APKs.
 With Android platform-tools on PATH and Python 3.10+ with `asyncssh` and `bcrypt` installed,
 run `python3 tools/test_sftp.py emulator-5554` using the emulator's serial.
 The fixture binds to loopback only, generates new keys, and uses an isolated temporary directory.
-The two integration tests require this fixture. The separate optional SftpHandshakeTest accepts
+The five integration tests use this fixture to cover password and private-key login, both
+two-factor flows, session reuse, expiry, cancellation and incorrect codes. The separate optional SftpHandshakeTest accepts
 instrumentation arguments `sftpHost`, `sftpPort` and `fingerprint` to verify host identity before authentication.
 
 ## Building
