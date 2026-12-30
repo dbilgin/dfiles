@@ -1,7 +1,6 @@
 package com.dbilgin.dfiles.ui.screens
 
 import android.app.Activity
-import android.content.Intent
 import android.provider.DocumentsContract
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,17 +76,25 @@ internal fun rememberFolderPicker(model: FileViewModel, onOpened: (ConnectedFold
             text = { Text(it) }, confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } })
     }
     return { app ->
-        expected = app?.authorities?.toTypedArray() ?: emptyArray()
-        requestedLabel = app?.label.orEmpty()
-        try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-            // An installed app's authority alone isn't a valid EXTRA_INITIAL_URI.
-            if (app != null) intent.putExtra(DocumentsContract.EXTRA_PROMPT, "Choose a folder in ${app.label}")
-            launcher.launch(intent)
-        } catch (_: android.content.ActivityNotFoundException) {
-            error = "The Android folder picker is unavailable on this device."
+        scope.launch {
+            val intent = withContext(Dispatchers.IO) {
+                trees.pickerIntent(app, model.fileListState.value.currentPath)
+            }
+            expected = app?.authorities?.toTypedArray() ?: emptyArray()
+            requestedLabel = app?.label.orEmpty()
+            try {
+                try {
+                    launcher.launch(intent)
+                } catch (e: IllegalArgumentException) {
+                    if (!intent.hasExtra(DocumentsContract.EXTRA_INITIAL_URI)) throw e
+                    intent.removeExtra(DocumentsContract.EXTRA_INITIAL_URI)
+                    launcher.launch(intent)
+                }
+            } catch (_: android.content.ActivityNotFoundException) {
+                error = "The Android folder picker is unavailable on this device."
+            } catch (_: IllegalArgumentException) {
+                error = "Android couldn’t open the folder picker."
+            }
         }
     }
 }
@@ -103,7 +110,7 @@ internal fun ConnectedStorage(model: FileViewModel, connect: (StorageApp?) -> Un
     val context = LocalContext.current
     Text(if (manage || folders.isNotEmpty()) "Connected storage" else "Storage apps", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-    if (manage) Text("Choose an app, then select it in the Android picker menu to allow access to a folder. You may need to sign in to the app first.",
+    if (manage) Text("Choose an app and allow access to a folder. If Android opens somewhere else, select the app from the picker menu.",
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)
     folders.forEach { folder ->
         val app = apps.find { folder.uri.authority in it.authorities }
@@ -129,7 +136,7 @@ internal fun ConnectedStorage(model: FileViewModel, connect: (StorageApp?) -> Un
     available.forEach { app ->
         ListItem(
             headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text("Choose in picker menu") },
+            supportingContent = { Text("Choose a folder") },
             leadingContent = { StorageIcon(app) },
             trailingContent = { Icon(Icons.Default.ChevronRight, null) },
             modifier = Modifier.clickable { connect(app) }

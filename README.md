@@ -35,13 +35,17 @@ A local file manager and gallery with optional SFTP and Android document provide
 ## Connecting a folder from Nextcloud or another Android app
 
 Open **Files → Select storage** or **Settings → Connected storage**. dfiles automatically lists
-installed Android document provider apps, such as Nextcloud and Drive. Tap an app, open the Android
-picker's side menu, select your account and a folder, then tap **Use this folder → Allow**.
+installed Android document provider apps, such as Nextcloud and Drive. Tap an app to choose a folder.
+When Android already makes one Nextcloud account visible to dfiles, dfiles asks the system picker
+to start there. If it opens elsewhere, choose the account from the picker's side menu.
+Select a folder and tap **Use this folder → Allow**.
 Android remembers the folder grant. The saved folder replaces the setup row and opens directly.
 
 Android reports installed apps before it reveals their accounts. If an app is missing from the
 picker, check that you are signed in and that the app supports folder selection. Use **Add folder**
-to add another account or folder. dfiles never needs your account password.
+to add another account or folder. It asks Android to start in the current connected folder or the
+most recently authorized one. Android may ignore the starting location. dfiles never needs your
+account password.
 
 Reopen the folder under **Select storage**. Use **More options → Refresh** to reload it. The provider
 controls thumbnails, write access and available operations. Copy or cut and paste between connected

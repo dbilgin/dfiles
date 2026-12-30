@@ -1,5 +1,6 @@
 package com.dbilgin.dfiles.data.storage
 
+import android.accounts.AccountManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -8,7 +9,13 @@ import android.provider.DocumentsContract
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class ConnectedFolder(val uri: Uri, val provider: String, val name: String, val writable: Boolean) {
+data class ConnectedFolder(
+    val uri: Uri,
+    val provider: String,
+    val name: String,
+    val writable: Boolean,
+    val grantedAt: Long
+) {
     val root = TreePath.root(uri.toString())
     val title get() = if (name.isBlank() || name == provider) provider else "$provider · $name"
 }
@@ -33,7 +40,7 @@ class ConnectedFolders(private val context: Context) {
             val label = uri.authority?.let { pm.resolveContentProvider(it, 0)?.applicationInfo?.loadLabel(pm)?.toString() }
                 ?: uri.authority.orEmpty()
             val name = entries.value.firstOrNull { it.uri == uri }?.name.orEmpty()
-            ConnectedFolder(uri, label, name, grant.isWritePermission)
+            ConnectedFolder(uri, label, name, grant.isWritePermission, grant.persistedTime)
         }
     }
 
@@ -45,6 +52,11 @@ class ConnectedFolders(private val context: Context) {
             }
         }
     }
+
+    internal fun pickerIntent(app: StorageApp?, currentPath: String) =
+        folderPickerIntent(app, currentPath, entries.value) {
+            AccountManager.get(context).getAccountsByType("nextcloud").map { it.name }
+        }
 
     fun connect(uri: Uri, flags: Int): ConnectedFolder {
         require(uri.scheme == "content" && DocumentsContract.isTreeUri(uri)) { "Select a folder in the Android picker" }
