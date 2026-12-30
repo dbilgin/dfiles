@@ -80,6 +80,7 @@ internal class SftpVolume(
         if (item.isDirectory) channel.rmdir(escaped(item.path)) else channel.rm(escaped(item.path))
     }
     override fun read(path: String): InputStream = channel.get(escaped(path))
+    fun readFrom(path: String, offset: Long): InputStream = channel.get(escaped(path), null, offset)
     override fun write(path: String): OutputStream = channel.put(escaped(path))
     override fun close() {
         try { channel.disconnect() } finally { release() }

@@ -2,6 +2,8 @@ package com.dbilgin.dfiles.ui.viewmodel
 
 import android.app.Application
 import com.dbilgin.dfiles.data.storage.ConnectedFolders
+import com.dbilgin.dfiles.data.storage.GalleryLibrary
+import com.dbilgin.dfiles.data.storage.connectedRoot
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.data.sftp.*
 import kotlinx.coroutines.*
@@ -15,13 +17,14 @@ data class CachedFiles(val action: RemoteAction, val files: List<FileItem>)
 class RemoteFiles(application: Application, private val scope: CoroutineScope) {
     val store = ServerStore(application)
     val trees = ConnectedFolders(application)
+    internal val library = GalleryLibrary(application, scope)
     internal val sessions = SftpSessions(scope)
-    internal suspend fun volume(path: String): Volume {
+    internal suspend fun volume(path: String, allowLogin: Boolean = true): Volume {
         if (path.startsWith("saf://")) return trees.volume(path)
         if (path.serverRoot() == null) return Device
         val profile = requireNotNull(store.server(path)) { "Server removed" }
         val auth = requireNotNull(store.credentials(profile)) { "Select this server again to sign in" }
-        return sessions.open(profile, auth)
+        return sessions.open(profile, auth, allowLogin)
     }
 
     internal fun discardTest(id: String, credentials: Credentials) {
@@ -73,19 +76,35 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
 
     fun paste(clipboard: ClipboardState, destination: String, done: () -> Unit) {
         // A retry resumes at the first uncompleted top-level item.
-        val pending = clipboard.files.toMutableList()
+        val pending = ArrayDeque(clipboard.files)
         val move = clipboard.operation == ClipboardOperation.MOVE
         run(if (move) "Moving" else "Copying", {
             val transfer = transfers()
-            volume(clipboard.files.first().path).use { from ->
-                volume(destination).use { to ->
-                    while (pending.isNotEmpty()) {
-                        transfer.transfer(from, to, pending.first(), destination, move)
-                        pending.removeAt(0)
-                    }
-                }
+            volume(destination).use { to ->
+                processSources(pending) { from, item -> transfer.transfer(from, to, item, destination, move) }
             }
         }) { done() }
+    }
+
+    // All storage can contain local paths, multiple document trees and different SSH servers.
+    private suspend fun processSources(pending: ArrayDeque<FileItem>, action: (Volume, FileItem) -> Unit) {
+        while (pending.isNotEmpty()) {
+            val first = pending.first()
+            val root = first.path.connectedRoot()
+            volume(first.path).use { source ->
+                while (pending.isNotEmpty() && pending.first().path.connectedRoot() == root) {
+                    action(source, pending.first())
+                    pending.removeFirst()
+                }
+            }
+        }
+    }
+
+    internal suspend fun previewImage(file: FileItem, folder: File): String {
+        check(folder.mkdirs()) { "Could not create temporary folder" }
+        val copy = Transfers(currentCoroutineContext().job) {}
+        volume(file.path).use { copy.transfer(it, Device, file, folder.path, false) }
+        return File(folder, file.name).absolutePath
     }
 
     fun cache(files: List<FileItem>, action: RemoteAction) {
@@ -95,16 +114,17 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
             val folder = File(cache, UUID.randomUUID().toString())
             check(folder.mkdirs()) { "Could not create temporary folder" }
             try {
-                volume(files.first().path).use { source ->
-                    volume(folder.path).use { dest ->
-                        files.mapIndexed { i, file ->
-                            val sub = File(folder, i.toString())
-                            check(sub.mkdir())
-                            transfer.transfer(source, dest, file, sub.path, false)
-                            FileItem.fromFile(File(sub, file.name)).copy(mimeType = file.mimeType)
-                        }
+                val results = mutableListOf<FileItem>()
+                processSources(ArrayDeque(files)) { source, file ->
+                    if (source === Device) results.add(file)
+                    else {
+                        val sub = File(folder, results.size.toString())
+                        check(sub.mkdir())
+                        transfer.transfer(source, Device, file, sub.path, false)
+                        results.add(FileItem.fromFile(File(sub, file.name)).copy(mimeType = file.mimeType))
                     }
                 }
+                results.toList()
             } catch (e: Exception) {
                 folder.deleteRecursively()
                 throw e
@@ -131,15 +151,10 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
     }
 
     fun delete(files: List<FileItem>, done: () -> Unit) {
-        val pending = files.toMutableList()
+        val pending = ArrayDeque(files)
         run("Deleting", {
             val transfer = transfers()
-            volume(files.first().path).use { volume ->
-                while (pending.isNotEmpty()) {
-                    transfer.delete(volume, pending.first())
-                    pending.removeAt(0)
-                }
-            }
+            processSources(pending) { volume, item -> transfer.delete(volume, item) }
         }) { done() }
     }
 }

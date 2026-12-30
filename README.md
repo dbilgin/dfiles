@@ -51,7 +51,7 @@ Reopen the folder under **Select storage**. Use **More options → Refresh** to 
 controls thumbnails, write access and available operations. Copy or cut and paste between connected
 folders, local storage and SFTP. Uploads and sync depend on the provider. An interrupted write may
 leave a partial file. Opening or sharing uses a temporary copy. External edits to that copy do not sync
-back. Gallery stays local. Use the disconnect icon in **Settings → Connected storage** to release
+back. Use the disconnect icon in **Settings → Connected storage** to release
 a folder grant without deleting files or signing out of the account.
 
 For the optional integration test, grant access to **Internal storage → Documents → CloudDemo**
@@ -60,6 +60,27 @@ on a disposable emulator with both debug APKs installed, then run
 ```bash
 adb shell am instrument -w -e treeFixture true -e class com.dbilgin.dfiles.ConnectedStorageTest com.dbilgin.dfiles.test/androidx.test.runner.AndroidJUnitRunner
 ```
+
+## Connected Gallery
+
+Gallery starts on **Internal Storage** and has its own storage selector. Tap the storage name
+above **Images** and **Videos** to include and browse a connected Android folder (such as
+Nextcloud) or a saved SFTP server. **All storage** combines phone media with the sources
+enabled under **Settings → Include in Gallery**. Turning a source off clears its Gallery cache
+and leaves the Files connection intact.
+
+Gallery scans from the authorized folder or SFTP profile's initial directory, skipping hidden
+entries and folders containing `.nomedia`. For large collections, choose a specific media
+folder to keep scans short. Gallery reuses Files sign-in and SFTP verification. A failed
+refresh keeps the last completed listing and cached previews read-only. Reconnect your VPN
+if needed and tap **Retry**. Android may reclaim app cache space.
+
+Gallery loads previews for visible items. A provider may supply its own thumbnail. For SFTP,
+dfiles reads a limited part of a video or image and uses an embedded preview when available.
+Tiles without a preview show the filename. Opening an SFTP photo fetches a temporary copy.
+SFTP videos support playback and seeking without first downloading the whole file. For Android
+folders, the provider controls how much data it fetches. If streaming fails, **Download and play**
+opens a temporary local copy. Sharing and opening in another app also use temporary copies.
 
 ## Using SFTP
 
@@ -91,7 +112,7 @@ Retry restarts the unfinished item. Cancellation or a network interruption can l
 batch or a hidden staging file on a disconnected server. Opening and sharing download a temporary
 copy into the private app cache. Video playback starts after download. Cache folders older than
 one day are cleaned up on startup. External edits to a cached file do not sync back.
-Remote search covers the current folder. Gallery and the Android attachment picker use local storage.
+Remote search covers the current folder. The Android attachment picker uses local storage.
 Symbolic links and special files are omitted from SFTP listings.
 
 ### Testing SFTP
@@ -100,8 +121,8 @@ On a disposable Android emulator, install the debug app and debug test APKs.
 With Android platform-tools on PATH and Python 3.10+ with `asyncssh` and `bcrypt` installed,
 run `python3 tools/test_sftp.py emulator-5554` using the emulator's serial.
 The fixture binds to loopback only, generates new keys, and uses an isolated temporary directory.
-The five integration tests use this fixture to cover password and private-key login, both
-two-factor flows, session reuse, expiry, cancellation and incorrect codes. The separate optional SftpHandshakeTest accepts
+The six integration tests use this fixture to cover password and private-key login, both
+two-factor flows, session reuse, expiry, cancellation, incorrect codes, Gallery caching and video range reads. The separate optional SftpHandshakeTest accepts
 instrumentation arguments `sftpHost`, `sftpPort` and `fingerprint` to verify host identity before authentication.
 
 ## Building

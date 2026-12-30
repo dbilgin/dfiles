@@ -75,6 +75,7 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
 
     // Image loading
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("io.coil-kt:coil-compose:2.5.0")
     implementation("io.coil-kt:coil-video:2.5.0")
 

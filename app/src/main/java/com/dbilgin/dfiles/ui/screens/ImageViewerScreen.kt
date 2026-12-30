@@ -173,7 +173,7 @@ fun ImageViewerScreen(
 }
 
 @Composable
-private fun ZoomableImage(
+internal fun ZoomableImage(
     imagePath: String,
     externalUri: Uri?,
     onTap: () -> Unit
@@ -190,7 +190,10 @@ private fun ZoomableImage(
     var failed by remember(imagePath) { mutableStateOf(false) }
     if (failed) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Unable to open this image", color = Color.White)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Unable to open this image", color = Color.White)
+                TextButton(onClick = { failed = false }) { Text("Retry") }
+            }
         }
         return
     }

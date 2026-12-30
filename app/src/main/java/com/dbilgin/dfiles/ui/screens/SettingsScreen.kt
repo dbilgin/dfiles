@@ -111,6 +111,7 @@ fun SettingsScreen(model: FileViewModel, edit: (Server?) -> Unit, connect: (Stor
             Spacer(modifier = Modifier.height(16.dp))
             Card(Modifier.fillMaxWidth()) { ConnectedStorage(model, connect, manage = true, open = open) }
             Spacer(modifier = Modifier.height(16.dp))
+            GallerySourcesCard(model)
             FileDefaultsCard()
             Spacer(modifier = Modifier.height(16.dp))
 

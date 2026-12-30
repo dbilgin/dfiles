@@ -87,7 +87,10 @@ fun MainScreen(
         viewModel.loadFiles(it.root)
     }
     val connect = rememberFolderPicker(viewModel, openFolder)
-    TransferDialog(viewModel)
+    TransferDialog(viewModel) {
+        if (selectedTab == MainTab.GALLERY) viewModel.loadGallery()
+        else viewModel.refreshCurrentDirectory()
+    }
     if (editing) ServerEditor(existing, viewModel, { editing = false }) {
         editing = false
         selectTab(MainTab.FILES)

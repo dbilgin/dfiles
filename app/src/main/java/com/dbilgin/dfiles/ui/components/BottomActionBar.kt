@@ -45,7 +45,7 @@ fun SelectionActionBar(
     val dismiss = { panel = MenuPanel.QUICK }
 
     fun share() {
-        if (items.first().path.connectedRoot() != null) onRemoteShare?.invoke()
+        if (items.any { it.path.connectedRoot() != null }) onRemoteShare?.invoke()
         else FileUtils.shareFiles(context, items)
         onClear()
     }

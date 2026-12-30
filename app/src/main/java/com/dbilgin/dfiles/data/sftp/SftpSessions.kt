@@ -57,7 +57,7 @@ internal class SftpSessions(private val scope: CoroutineScope, private val idleM
         }
     }
 
-    suspend fun open(server: Server, credentials: Credentials): SftpVolume = lock.withLock {
+    suspend fun open(server: Server, credentials: Credentials, allowLogin: Boolean = true): SftpVolume = lock.withLock {
         val job = currentCoroutineContext().job
         job.ensureActive()
         val previous = sessions[server.id]
@@ -72,9 +72,11 @@ internal class SftpSessions(private val scope: CoroutineScope, private val idleM
                     if (previous.channels != 0) throw IOException("Could not open another SFTP channel.")
                 }
             }
+            if (!allowLogin) throw IOException("Refresh to sign in again.")
             sessions.remove(server.id)?.close()
         }
         job.ensureActive()
+        if (!allowLogin) throw IOException("Refresh to sign in again.")
         val ssh = Connection(server, credentials) { requestCode(server, job) }
         try {
             job.ensureActive()

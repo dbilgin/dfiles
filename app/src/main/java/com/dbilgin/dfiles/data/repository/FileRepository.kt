@@ -10,6 +10,8 @@ import com.dbilgin.dfiles.data.model.SortOrder
 import com.dbilgin.dfiles.data.model.SortType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -339,68 +341,15 @@ class FileRepository(private val context: Context) {
         }
     }
 
-    data class MediaFolder(
-        val name: String,
-        val path: String,
-        val items: List<FileItem>
-    )
-
-    suspend fun getImagesGroupedByFolder(): List<MediaFolder> = withContext(Dispatchers.IO) {
-        val images = mutableListOf<FileItem>()
-        val rootPath = Environment.getExternalStorageDirectory()
-        findMediaFiles(rootPath, images, isImage = true, isVideo = false)
-        groupByFolder(images)
-    }
-
-    suspend fun getVideosGroupedByFolder(): List<MediaFolder> = withContext(Dispatchers.IO) {
-        val videos = mutableListOf<FileItem>()
-        val rootPath = Environment.getExternalStorageDirectory()
-        findMediaFiles(rootPath, videos, isImage = false, isVideo = true)
-        groupByFolder(videos)
-    }
-
-    private fun groupByFolder(items: List<FileItem>): List<MediaFolder> {
-        return items
-            .groupBy { File(it.path).parent ?: "" }
-            .map { (folderPath, folderItems) ->
-                MediaFolder(
-                    name = File(folderPath).name.ifEmpty { "Root" },
-                    path = folderPath,
-                    items = folderItems.sortedByDescending { it.lastModified }
-                )
-            }
-            .sortedByDescending { folder -> 
-                folder.items.maxOfOrNull { it.lastModified } ?: 0L 
-            }
-    }
-
-    suspend fun getAllImages(): List<FileItem> = withContext(Dispatchers.IO) {
-        val images = mutableListOf<FileItem>()
-        val rootPath = Environment.getExternalStorageDirectory()
-        findMediaFiles(rootPath, images, isImage = true, isVideo = false)
-        images.sortedByDescending { it.lastModified }
-    }
-
-    suspend fun getAllVideos(): List<FileItem> = withContext(Dispatchers.IO) {
-        val videos = mutableListOf<FileItem>()
-        val rootPath = Environment.getExternalStorageDirectory()
-        findMediaFiles(rootPath, videos, isImage = false, isVideo = true)
-        videos.sortedByDescending { it.lastModified }
-    }
-
     suspend fun getAllMedia(): List<FileItem> = withContext(Dispatchers.IO) {
         val media = mutableListOf<FileItem>()
         val rootPath = Environment.getExternalStorageDirectory()
-        findMediaFiles(rootPath, media, isImage = true, isVideo = true)
-        media.sortedByDescending { it.lastModified }
+        findMediaFiles(rootPath, media)
+        media
     }
 
-    private fun findMediaFiles(
-        directory: File,
-        results: MutableList<FileItem>,
-        isImage: Boolean,
-        isVideo: Boolean
-    ) {
+    private suspend fun findMediaFiles(directory: File, results: MutableList<FileItem>) {
+        currentCoroutineContext().ensureActive()
         // Skip hidden directories and Android data directories
         if (directory.name.startsWith(".") || 
             directory.name == "Android" ||
@@ -410,10 +359,10 @@ class FileRepository(private val context: Context) {
 
         directory.listFiles()?.forEach { file ->
             if (file.isDirectory) {
-                findMediaFiles(file, results, isImage, isVideo)
+                findMediaFiles(file, results)
             } else {
                 val item = FileItem.fromFile(file)
-                if ((isImage && item.canPreviewImage) || (isVideo && item.canPreviewVideo)) {
+                if (item.canPreviewImage || item.canPreviewVideo) {
                     results.add(item)
                 }
             }

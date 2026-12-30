@@ -287,7 +287,7 @@ private fun VideoPlayer(
 }
 
 @Composable
-private fun PlaybackControls(
+internal fun PlaybackControls(
     modifier: Modifier,
     fileSize: String,
     duration: Int,

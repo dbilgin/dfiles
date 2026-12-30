@@ -2,16 +2,14 @@ package com.dbilgin.dfiles.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -22,12 +20,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.ui.components.SelectionActionBar
+import com.dbilgin.dfiles.ui.components.OpenWithSheet
+import com.dbilgin.dfiles.ui.viewmodel.RemoteAction
+import com.dbilgin.dfiles.ui.viewmodel.RemoteFiles
+import com.dbilgin.dfiles.data.storage.*
+import com.dbilgin.dfiles.util.FileUtils
 import com.dbilgin.dfiles.Picker
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import com.dbilgin.dfiles.ui.viewmodel.GalleryFolder
@@ -48,9 +52,32 @@ fun GalleryScreen(
     val galleryState by viewModel.galleryState.collectAsState()
     val operationResult by viewModel.operationResult.collectAsState()
     
-    LaunchedEffect(Unit) {
-        viewModel.loadGallery()
+    val sources by viewModel.gallerySources.collectAsState()
+    val root = if (picker == null) galleryState.source else LOCAL_STORAGE
+    val requested = sources.filter { (root == ALL_STORAGE && it.included) || root == it.root }
+    LaunchedEffect(root, requested, galleryState.revision) {
+        if (root != ALL_STORAGE && root != LOCAL_STORAGE && requested.isEmpty()) {
+            viewModel.selectGallery(LOCAL_STORAGE)
+        } else viewModel.scanGallery(root, requested)
     }
+
+    var viewer by remember(root) { mutableStateOf<Pair<GalleryFolder, Int>?>(null) }
+    var openWith by remember { mutableStateOf<FileItem?>(null) }
+    val cached by viewModel.remote.ready.collectAsState()
+    LaunchedEffect(cached) {
+        cached?.let { result ->
+            viewModel.remote.ready.value = null
+            when (result.action) {
+                RemoteAction.SHARE -> FileUtils.shareFiles(context, result.files)
+                RemoteAction.CHOOSE_APP -> openWith = result.files.single()
+                RemoteAction.OPEN -> {
+                    val file = result.files.single()
+                    if (file.isVideo) onOpenVideo(listOf(file.path), 0) else onOpenImage(listOf(file.path), 0)
+                }
+            }
+        }
+    }
+    openWith?.let { OpenWithSheet(it) { openWith = null } }
 
     val images = remember(galleryState.imageFolders, picker) { galleryState.imageFolders.filteredFor(picker) }
     val videos = remember(galleryState.videoFolders, picker) { galleryState.videoFolders.filteredFor(picker) }
@@ -62,7 +89,8 @@ fun GalleryScreen(
     fun openMedia(folder: GalleryFolder, item: FileItem) {
         val paths = folder.items.map { it.path }
         val index = paths.indexOf(item.path).coerceAtLeast(0)
-        if (item.isVideo) onOpenVideo(paths, index) else onOpenImage(paths, index)
+        if (item.path.connectedRoot() != null) viewer = folder to index
+        else if (item.isVideo) onOpenVideo(paths, index) else onOpenImage(paths, index)
     }
 
     if (picker != null) BackHandler { picker.cancel() }
@@ -87,7 +115,9 @@ fun GalleryScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().then(
+        if (viewer == null) Modifier else Modifier.clearAndSetSemantics {}
+    )) {
         // Header (only if not embedded - embedded mode has its own header)
         if (!embedded) {
             TopAppBar(
@@ -107,6 +137,7 @@ fun GalleryScreen(
             }
         }
 
+        if (picker == null) GalleryStorage(viewModel, galleryState, sources)
         if (allowImages && allowVideos) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // Share the existing tab row with the count instead of inserting a new header.
@@ -152,7 +183,7 @@ fun GalleryScreen(
         // Content
         Box(modifier = Modifier.weight(1f)) {
             when {
-                galleryState.isLoading -> {
+                galleryState.isLoading && folders.isEmpty() -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -164,14 +195,19 @@ fun GalleryScreen(
                         Text("Scanning for media...", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                folders.isEmpty() && galleryState.offline.isNotEmpty() -> {
+                    EmptyState("No cached media to show", Icons.Default.CloudOff)
+                }
                 folders.isEmpty() -> {
                     if (showVideos) EmptyState("No videos found", Icons.Filled.VideoLibrary)
                     else EmptyState("No images found", Icons.Filled.Image)
                 }
                 else -> FolderList(
                     folders = folders,
+                    remote = viewModel.remote,
+                    online = galleryState.online,
                     selectedItems = galleryState.selectedItems,
-                    isSelectionMode = galleryState.isSelectionMode,
+
                     onFolderToggle = { viewModel.toggleGalleryFolderExpanded(it) },
                     onItemClick = { folder, item ->
                         when {
@@ -184,6 +220,7 @@ fun GalleryScreen(
                     showPlayIcon = showVideos
                 )
             }
+            if (galleryState.isLoading && folders.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
 
         if (galleryState.isSelectionMode) {
@@ -204,11 +241,16 @@ fun GalleryScreen(
                     viewModel.cutToClipboard(items)
                     viewModel.clearGallerySelection()
                 },
+                onRemoteShare = { viewModel.remote.cache(items, RemoteAction.SHARE) },
+                onRemoteOpenWith = { viewModel.remote.cache(items, RemoteAction.CHOOSE_APP) },
                 onDelete = viewModel::deleteSelectedGalleryItems
             )
         } else {
             bottomBar()
         }
+    }
+    viewer?.let { (folder, index) ->
+        ConnectedViewer(folder.items, index, viewModel.remote) { viewer = null }
     }
 }
 
@@ -225,37 +267,36 @@ private fun EmptyState(message: String, icon: androidx.compose.ui.graphics.vecto
 
 @Composable
 private fun FolderList(
+    remote: RemoteFiles,
+    online: Set<String>,
     folders: List<GalleryFolder>,
     selectedItems: Set<String>,
-    isSelectionMode: Boolean,
     onFolderToggle: (String) -> Unit,
     onItemClick: (GalleryFolder, FileItem) -> Unit,
     onItemLongClick: (FileItem) -> Unit,
     showPlayIcon: Boolean
 ) {
-    LazyColumn(
+    // One lazy grid keeps a large album from composing every thumbnail at once.
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(4),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(8.dp)
+        contentPadding = PaddingValues(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         folders.forEach { folder ->
-            item(key = "header_${folder.path}") {
-                FolderHeader(
-                    folder = folder,
-                    onToggle = { onFolderToggle(folder.path) }
-                )
+            item(key = "header_${folder.path}", span = { GridItemSpan(maxLineSpan) }) {
+                FolderHeader(folder) { onFolderToggle(folder.path) }
             }
+            if (folder.isExpanded) items(folder.items, key = { it.path }) { item ->
+                MediaGridItem(
+                    remote, item, item.path.connectedRoot() in online,
+                    isSelected = item.path in selectedItems,
 
-            item(key = "content_${folder.path}") {
-                AnimatedVisibility(visible = folder.isExpanded) {
-                    FolderContent(
-                        folder = folder,
-                        selectedItems = selectedItems,
-                        isSelectionMode = isSelectionMode,
-                        onItemClick = { onItemClick(folder, it) },
-                        onItemLongClick = onItemLongClick,
-                        showPlayIcon = showPlayIcon
-                    )
-                }
+                    onClick = { onItemClick(folder, item) },
+                    onLongClick = { onItemLongClick(item) },
+                    showPlayIcon = showPlayIcon
+                )
             }
         }
     }
@@ -294,7 +335,7 @@ private fun FolderHeader(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    "${folder.items.size} items",
+                    if (folder.items.size == 1) "1 item" else "${folder.items.size} items",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -305,47 +346,11 @@ private fun FolderHeader(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderContent(
-    folder: GalleryFolder,
-    selectedItems: Set<String>,
-    isSelectionMode: Boolean,
-    onItemClick: (FileItem) -> Unit,
-    onItemLongClick: (FileItem) -> Unit,
-    showPlayIcon: Boolean
-) {
-    // Use a fixed-height grid within the lazy column
-    val rows = (folder.items.size + 3) / 4 // 4 items per row
-    val height = (rows * 110).dp // ~100dp per item + spacing
-
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(height)
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        userScrollEnabled = false
-    ) {
-        items(folder.items, key = { it.path }) { item ->
-            MediaGridItem(
-                fileItem = item,
-                isSelected = selectedItems.contains(item.path),
-                isSelectionMode = isSelectionMode,
-                onClick = { onItemClick(item) },
-                onLongClick = { onItemLongClick(item) },
-                showPlayIcon = showPlayIcon
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
 private fun MediaGridItem(
+    remote: RemoteFiles,
     fileItem: FileItem,
+    online: Boolean,
     isSelected: Boolean,
-    isSelectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     showPlayIcon: Boolean
@@ -360,7 +365,8 @@ private fun MediaGridItem(
                 onLongClick = onLongClick
             )
     ) {
-        AsyncImage(
+        if (fileItem.path.connectedRoot() != null) ConnectedThumbnail(remote, fileItem, online)
+        else AsyncImage(
             model = File(fileItem.path),
             contentDescription = fileItem.name,
             modifier = Modifier.fillMaxSize(),
@@ -425,7 +431,7 @@ private fun MediaGridItem(
 private fun List<GalleryFolder>.filteredFor(picker: Picker?): List<GalleryFolder> {
     if (picker == null) return this
     return mapNotNull { folder ->
-        val items = folder.items.filter { picker.types.accepts(it.mimeType) }
+        val items = folder.items.filter { it.path.connectedRoot() == null && picker.types.accepts(it.mimeType) }
         if (items.isEmpty()) null else folder.copy(items = items)
     }
 }

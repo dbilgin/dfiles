@@ -1,6 +1,15 @@
 package com.dbilgin.dfiles
 
+import android.app.Application
 import android.database.ContentObserver
+import android.graphics.Bitmap
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import com.dbilgin.dfiles.data.storage.ALL_STORAGE
+import com.dbilgin.dfiles.data.storage.LOCAL_STORAGE
+import com.dbilgin.dfiles.data.storage.GallerySource
+import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
+import kotlinx.coroutines.runBlocking
 import android.database.MatrixCursor
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -50,6 +59,49 @@ class ConnectedStorageTest {
         assertEquals(1, count)
         assertTrue(initial.isClosed)
         assertEquals(2, requests)
+    }
+
+    @Test fun galleryScansOnlyIncludedTreesAndCombinesOverlappingMediaOnce() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("treeFixture") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val owner = ViewModelStore()
+        val model = ViewModelProvider(owner, ViewModelProvider.AndroidViewModelFactory(app))[FileViewModel::class.java]
+        val folders = model.remote.trees.apply { refresh() }
+        val folder = folders.folders.value.single { it.uri.authority == "com.android.externalstorage.documents" &&
+            DocumentsContract.getTreeDocumentId(it.uri) == "primary:Documents/CloudDemo" }
+        val root = folder.root
+        val included = model.remote.library.isIncluded(root)
+        val tree = folders.volume(root)
+        val name = "album-" + UUID.randomUUID()
+        tree.mkdir(tree.child(root, name))
+        val parent = tree.children(root).single { it.name == name }
+        try {
+            tree.write(tree.child(parent.path, "photo.png")).use {
+                assertTrue(Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+                    .compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            tree.write(tree.child(parent.path, "clip.mp4")).close()
+            tree.write(tree.child(parent.path, "notes.txt")).close()
+            assertEquals(LOCAL_STORAGE, model.galleryState.value.source)
+            val requested = listOf(GallerySource(root, folder.title, true))
+            model.selectGallery(root)
+            model.scanGallery(root, requested)
+            val gallery = model.galleryState.value
+            assertEquals("photo.png", gallery.imageFolders.single { it.name == name }.items.single().name)
+            assertEquals("clip.mp4", gallery.videoFolders.single { it.name == name }.items.single().name)
+            assertEquals(setOf(root), gallery.online)
+            model.selectGallery(ALL_STORAGE)
+            model.scanGallery(ALL_STORAGE, requested)
+            assertEquals(1, model.galleryState.value.imageFolders.count { it.name.endsWith(name) })
+            model.includeInGallery(root, false)
+            assertFalse(model.remote.library.isIncluded(root))
+            assertTrue(model.remote.library.cached(root).isEmpty())
+            assertNotNull(folders.find(root))
+        } finally {
+            Transfers(Job()) {}.delete(tree, parent)
+            model.includeInGallery(root, included)
+            owner.clear()
+        }
     }
 
     @Test fun persistedTreeAndFileOperations() {

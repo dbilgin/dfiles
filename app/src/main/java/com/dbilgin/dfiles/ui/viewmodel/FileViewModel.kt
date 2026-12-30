@@ -16,9 +16,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import com.dbilgin.dfiles.data.sftp.*
-import com.dbilgin.dfiles.data.storage.connectedRoot
+import com.dbilgin.dfiles.data.storage.*
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 enum class ClipboardOperation {
     COPY,
@@ -70,6 +79,10 @@ data class GalleryFolder(
 )
 
 data class GalleryState(
+    val source: String = LOCAL_STORAGE,
+    val revision: Int = 0,
+    val offline: Map<String, String> = emptyMap(),
+    val online: Set<String> = emptySet(),
     val imageFolders: List<GalleryFolder> = emptyList(),
     val videoFolders: List<GalleryFolder> = emptyList(),
     val isLoading: Boolean = false,
@@ -204,6 +217,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     fun forgetLocation(server: Server) = forgetRoot(server.root)
 
     fun forgetRoot(root: String) {
+        includeInGallery(root, false)
         if (clipboardState.value.files.any { it.path.connectedRoot() == root }) clearClipboard()
         if (fileListState.value.currentPath.connectedRoot() == root) loadFiles(getInternalStoragePath())
     }
@@ -318,7 +332,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         if (clipboard.files.isEmpty()) return
         
         val destinationPath = _fileListState.value.currentPath
-        if (clipboard.files.first().path.connectedRoot() != null || destinationPath.connectedRoot() != null) {
+        if (clipboard.files.any { it.path.connectedRoot() != null } || destinationPath.connectedRoot() != null) {
             remote.paste(clipboard, destinationPath) {
                 clearClipboard()
                 refreshCurrentDirectory()
@@ -403,24 +417,29 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun refreshAfterItemChange(refreshGallery: Boolean) {
+    private fun refreshAfterItemChange(refreshGallery: Boolean, changed: List<FileItem> = emptyList()) {
+        if (refreshGallery) {
+            loadGallery()
+            // Changing a photo must not sign in to an unrelated server open in Files.
+            val filesRoot = fileListState.value.currentPath.connectedRoot()
+            if (changed.none { it.path.connectedRoot() == filesRoot }) return
+        }
         refreshCurrentDirectory()
-        if (refreshGallery) loadGallery()
         val currentSearch = _searchState.value
         if (currentSearch.isSearching && currentSearch.query.isNotBlank()) search(currentSearch.query)
     }
 
     fun rename(fileItem: FileItem, newName: String, refreshGallery: Boolean = false) {
         if (fileItem.path.connectedRoot() != null) return remote.rename(fileItem, newName) {
-            stopSearch()
-            refreshCurrentDirectory()
+            if (!refreshGallery) stopSearch()
+            refreshAfterItemChange(refreshGallery, listOf(fileItem))
         }
         viewModelScope.launch {
             val result = repository.rename(File(fileItem.path), newName)
             result.fold(
                 onSuccess = {
                     _operationResult.value = OperationResult.Success("Renamed successfully")
-                    refreshAfterItemChange(refreshGallery)
+                    refreshAfterItemChange(refreshGallery, listOf(fileItem))
                 },
                 onFailure = { error ->
                     _operationResult.value = OperationResult.Error(error.message ?: "Failed to rename")
@@ -515,33 +534,115 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Gallery operations
+    internal val gallerySources = combine(remote.trees.folders, remote.store.servers, remote.library.included) {
+        folders, servers, included ->
+        folders.map { GallerySource(it.root, it.title, mediaKey(it.root) in included) } +
+            servers.map { GallerySource(it.root, it.name, mediaKey(it.root) in included) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun includeInGallery(root: String, enabled: Boolean) {
+        remote.library.include(root, enabled)
+        if (!enabled) when (galleryState.value.source) {
+            root -> selectGallery(LOCAL_STORAGE)
+            ALL_STORAGE -> selectGallery(ALL_STORAGE)
+        }
+    }
+
+    fun selectGallery(root: String) {
+        if (root != LOCAL_STORAGE && root != ALL_STORAGE) remote.library.include(root, true)
+        val state = galleryState.value
+        _galleryState.value = GalleryState(source = root, selectedTab = state.selectedTab,
+            revision = state.revision + 1, isLoading = true)
+    }
+
     fun loadGallery() {
-        viewModelScope.launch {
-            _galleryState.value = _galleryState.value.copy(isLoading = true)
-            
-            val imageFolders = repository.getImagesGroupedByFolder().map { folder ->
-                GalleryFolder(
-                    name = folder.name,
-                    path = folder.path,
-                    items = folder.items,
-                    isExpanded = true
-                )
+        _galleryState.update { it.copy(revision = it.revision + 1) }
+    }
+
+    // Owned by the Gallery composition. Leaving the tab or changing source cancels the scan.
+    internal suspend fun scanGallery(source: String, sources: List<GallerySource>) {
+        val listings = linkedMapOf<String, List<FileItem>>()
+        val online = mutableSetOf<String>()
+        val errors = mutableMapOf<String, String>()
+        val names = sources.associate { it.root to it.title }
+        suspend fun publish(loading: Boolean) {
+            val folders = withContext(Dispatchers.Default) {
+                val media = if (source == ALL_STORAGE) {
+                    // A local folder can also have a tree grant, or several overlapping grants.
+                    // Prefer the local entry when available. Never use document IDs for file access.
+                    val local = getInternalStoragePath()
+                    listings.values.flatten().distinctBy { item ->
+                        if (!item.path.startsWith("saf://")) item.path
+                        else {
+                            val (authority, id) = TreePath.identity(item.path)
+                            if (authority == "com.android.externalstorage.documents" && id.startsWith("primary:"))
+                                local + "/" + id.removePrefix("primary:")
+                            else authority to id
+                        }
+                    }
+                } else listings.values.flatten()
+                val sorted = media.sortedByDescending { it.lastModified }
+                fun albums(video: Boolean): List<GalleryFolder> = sorted.filter { it.canPreviewVideo == video }
+                    .groupBy { it.path.substringBeforeLast('/') }
+                    .map { (path, items) ->
+                        val root = path.connectedRoot()
+                        val label = when {
+                            root == null -> File(path).name.ifEmpty { "Root" }
+                            root == path -> names[root].orEmpty()
+                            root.startsWith("saf://") -> TreePath.name(path)
+                            else -> path.substringAfterLast('/')
+                        }
+                        val name = if (source == ALL_STORAGE && root != null && path != root)
+                            names[root] + " · " + label else label
+                        GalleryFolder(name, path, items)
+                    }
+                albums(false) to albums(true)
             }
-            
-            val videoFolders = repository.getVideosGroupedByFolder().map { folder ->
-                GalleryFolder(
-                    name = folder.name,
-                    path = folder.path,
-                    items = folder.items,
-                    isExpanded = true
-                )
+            _galleryState.update { current ->
+                val collapsed = (current.imageFolders + current.videoFolders).filterNot { it.isExpanded }.map { it.path }.toSet()
+                fun List<GalleryFolder>.restore() = map { if (it.path in collapsed) it.copy(isExpanded = false) else it }
+                val selected = if (current.selectedItems.isEmpty()) emptySet() else
+                    (folders.first + folders.second).asSequence().flatMap { it.items.asSequence() }
+                        .map { it.path }.filter { it in current.selectedItems }.toSet()
+                current.copy(imageFolders = folders.first.restore(), videoFolders = folders.second.restore(),
+                    selectedItems = selected, isSelectionMode = selected.isNotEmpty(),
+                    isLoading = loading, online = online.toSet(), offline = errors.toMap())
             }
-            
-            _galleryState.value = _galleryState.value.copy(
-                imageFolders = imageFolders,
-                videoFolders = videoFolders,
-                isLoading = false
-            )
+        }
+
+        _galleryState.update { it.copy(isLoading = true, offline = emptyMap(), online = emptySet()) }
+        if (source == LOCAL_STORAGE || source == ALL_STORAGE) listings[LOCAL_STORAGE] = repository.getAllMedia()
+        for (location in sources) {
+            listings[location.root] = withContext(Dispatchers.IO) { remote.library.cached(location.root) }
+        }
+        publish(sources.isNotEmpty())
+        // Publish each completed source independently, even if a VPN or login is pending.
+        val slots = Semaphore(3)
+        channelFlow {
+            for (location in sources) launch(Dispatchers.IO) {
+                val root = location.root
+                val result = try {
+                    slots.withPermit {
+                        remote.volume(root).use { remote.library.scan(root, it) }
+                    }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    null
+                }
+                send(location to result)
+            }
+        }.collect { (location, result) ->
+            val root = location.root
+            if (result != null) {
+                listings[root] = result
+                online.add(root)
+            } else {
+                val profile = remote.store.server(root)
+                val message = if (profile != null && remote.store.credentials(profile) == null)
+                    "Sign-in required" else "Offline or unavailable"
+                errors[root] = location.title + " · " + message
+            }
+            publish(online.size + errors.size < sources.size)
         }
     }
 
@@ -597,6 +698,10 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSelectedGalleryItems() {
         val selectedItems = getSelectedGalleryItems()
         if (selectedItems.isEmpty()) return
+        if (selectedItems.any { it.path.connectedRoot() != null }) return remote.delete(selectedItems) {
+            clearGallerySelection()
+            refreshAfterItemChange(refreshGallery = true, changed = selectedItems)
+        }
         
         viewModelScope.launch {
             val result = repository.delete(selectedItems.map { File(it.path) })
@@ -604,7 +709,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { count ->
                     _operationResult.value = OperationResult.Success("Deleted $count item(s)")
                     clearGallerySelection()
-                    refreshAfterItemChange(refreshGallery = true)
+                    refreshAfterItemChange(refreshGallery = true, changed = selectedItems)
                 },
                 onFailure = { error ->
                     _operationResult.value = OperationResult.Error(error.message ?: "Failed to delete")

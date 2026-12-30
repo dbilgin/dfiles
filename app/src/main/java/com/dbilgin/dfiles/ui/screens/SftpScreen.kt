@@ -154,7 +154,12 @@ internal fun ServerEditor(existing: Server?, model: FileViewModel, onDismiss: ()
                     }
                     if (save) {
                         saved = true
-                        existing?.let { model.forgetLocation(it) }
+                        existing?.let {
+                            if (it.host != server.host || it.port != server.port || it.username != server.username ||
+                                it.directory != server.directory || it.fingerprint != server.fingerprint) {
+                                model.forgetLocation(it)
+                            }
+                        }
                         onSaved(server)
                     } else tested = true
                 } catch (e: UnknownHostKey) {
@@ -233,7 +238,7 @@ internal fun ServerEditor(existing: Server?, model: FileViewModel, onDismiss: ()
 }
 
 @Composable
-internal fun TransferDialog(model: FileViewModel) {
+internal fun TransferDialog(model: FileViewModel, refresh: () -> Unit) {
     val remote = model.remote
     val progress by remote.progress.collectAsState()
     val error by remote.error.collectAsState()
@@ -249,11 +254,11 @@ internal fun TransferDialog(model: FileViewModel) {
                 }
             }
         }, confirmButton = {
-            TextButton(onClick = { remote.cancel(); model.refreshCurrentDirectory() }) { Text("Cancel") }
+            TextButton(onClick = { remote.cancel(); refresh() }) { Text("Cancel") }
         })
     }
     error?.let { message ->
-        fun close() { remote.dismiss(); model.refreshCurrentDirectory() }
+        fun close() { remote.dismiss(); refresh() }
         AlertDialog(onDismissRequest = ::close, title = { Text("File operation failed") },
             text = { Text(message) }, confirmButton = {
                 TextButton(onClick = { remote.retry() }) { Text("Retry") }

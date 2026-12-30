@@ -1,6 +1,11 @@
 package com.dbilgin.dfiles
 
 import android.app.Application
+import android.graphics.Bitmap
+import com.dbilgin.dfiles.data.storage.GalleryLibrary
+import com.dbilgin.dfiles.data.storage.GallerySource
+import com.dbilgin.dfiles.data.storage.LOCAL_STORAGE
+import com.dbilgin.dfiles.ui.screens.galleryThumbnail
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -38,6 +43,80 @@ class SftpTest {
             assertEquals(InstrumentationRegistry.getArguments().getString("fingerprint"), e.fingerprint)
             return server.copy(fingerprint = e.fingerprint)
         }
+    }
+
+    @Test fun galleryPreviewsSeekingAndOfflineCache() = runBlocking {
+        val pinned = verified()
+        val root = pinned.root
+        val album = "$root/trips"
+        val bytes = ByteArray(170_000) { (it * 31).toByte() }
+        lateinit var model: FileViewModel
+        compose.setContent { model = viewModel() }
+        val remote = model.remote
+        remote.store.load()
+        remote.store.save(pinned, auth)
+        val library = remote.library
+        val source = GallerySource(root, pinned.name, true)
+        val work = File(app.cacheDir, UUID.randomUUID().toString())
+        try {
+            assertFalse(library.isIncluded(root))
+            model.selectGallery(root)
+            assertTrue(library.isIncluded(root))
+            remote.volume(root).use { volume ->
+                volume.mkdir(album)
+                volume.write("$album/image.png").use {
+                    assertTrue(Bitmap.createBitmap(640, 320, Bitmap.Config.ARGB_8888)
+                        .compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+                volume.write("$album/movie.mp4").use { it.write(bytes) }
+                volume.mkdir("$album/private")
+                volume.write("$album/private/.nomedia").close()
+                volume.write("$album/private/hidden.jpg").close()
+                volume.write("$album/.hidden.jpg").close()
+            }
+            model.scanGallery(root, listOf(source))
+            val state = model.galleryState.value
+            assertEquals(setOf(root), state.online)
+            val photo = state.imageFolders.single().items.single()
+            assertEquals("image.png", photo.name)
+            val preview = galleryThumbnail(remote, app.contentResolver, photo, true)!!
+            assertEquals(320, preview.width)
+            assertEquals(160, preview.height)
+            val downloaded = File(remote.previewImage(photo, work))
+            assertEquals(photo.size, downloaded.length())
+
+            val movie = state.videoFolders.single().items.single()
+            SftpMediaSource(remote.volume(root) as SftpVolume, movie).use { input ->
+                val buffer = ByteArray(32)
+                for (offset in listOf(0, 153000, 900)) {
+                    assertEquals(32, input.readAt(offset.toLong(), buffer, 0, 32))
+                    assertArrayEquals(bytes.copyOfRange(offset, offset + 32), buffer)
+                }
+                assertEquals(-1, input.readAt(movie.size, buffer, 0, 32))
+            }
+            // Simulate a saved location with no available connection. No successful
+            // scan may be replaced by an empty or partially read directory.
+            remote.store.save(pinned, null)
+            model.scanGallery(root, listOf(source))
+            val offline = model.galleryState.value
+            assertTrue(root in offline.offline)
+            val cached = offline.imageFolders.single().items.single()
+            assertFalse(cached.canDelete || cached.canRename || cached.canMove)
+            assertEquals(photo.path, cached.path)
+            assertNotNull(galleryThumbnail(remote, app.contentResolver, cached, false))
+            assertEquals(2, GalleryLibrary(app, this).cached(root).size)
+            model.includeInGallery(root, false)
+            assertTrue(library.cached(root).isEmpty())
+            assertEquals(LOCAL_STORAGE, model.galleryState.value.source)
+        } finally {
+            remote.store.save(pinned, null)
+            library.include(root, false)
+            work.deleteRecursively()
+            SftpVolume(Connection(pinned, auth)).use { volume ->
+                volume.stat(album)?.let { Transfers(Job()) {}.delete(volume, it) }
+            }
+        }
+        Unit
     }
 
     @Test fun loginAndTransfer() {
@@ -176,6 +255,19 @@ class SftpTest {
         compose.waitUntil(5000) { model.remote.progress.value == null && model.remote.ready.value == null }
         compose.waitForIdle()
         androidx.test.espresso.Espresso.pressBack()
+        if (interactive) {
+            val profile = model.remote.store.servers.value.single { it.name == "Fixture" }
+            runBlocking(Dispatchers.IO) { model.remote.sessions.forget(profile.id) }
+            tap("Gallery")
+            compose.onNodeWithContentDescription("Select gallery storage").performClick()
+            tap("Fixture")
+            wait("Verification code")
+            compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("012345")
+            tap("Verify")
+            compose.waitUntil(15000) { profile.root in model.galleryState.value.online }
+            assertTrue(model.remote.library.isIncluded(profile.root))
+            assertEquals(profile.root, model.galleryState.value.source)
+        }
         tap("Settings")
         compose.onNodeWithContentDescription("Remove Fixture").performClick()
         compose.onNodeWithText("Remove").performClick()
