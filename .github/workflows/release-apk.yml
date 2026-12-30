@@ -45,7 +45,7 @@ jobs:
           test -s app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Sign and verify the APK
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || github.ref == 'refs/heads/master'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

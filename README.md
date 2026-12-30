@@ -52,7 +52,8 @@ Publish a GitHub release or prerelease from a new tag containing the
 [release workflow](.github/workflows/release-apk.yml). The tag supplies
 `versionName`. The workflow run number plus 21 supplies `versionCode` so
 updates advance beyond the last manual build. A manual **Run workflow**
-builds and tests without publishing or deleting anything.
+builds and tests without publishing or deleting anything. On `master`, it
+also checks signing with the production key.
 
 Configure these [Actions secrets](https://github.com/dbilgin/dfiles/settings/secrets/actions)
 using the keystore that signed 2.1.
