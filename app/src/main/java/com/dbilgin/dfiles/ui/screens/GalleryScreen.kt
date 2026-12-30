@@ -27,13 +27,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.dbilgin.dfiles.data.model.FileItem
-import com.dbilgin.dfiles.ui.components.DeleteConfirmationDialog
 import com.dbilgin.dfiles.ui.components.SelectionActionBar
 import com.dbilgin.dfiles.Picker
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import com.dbilgin.dfiles.ui.viewmodel.GalleryFolder
 import com.dbilgin.dfiles.ui.viewmodel.OperationResult
-import com.dbilgin.dfiles.util.FileUtils
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,8 +47,6 @@ fun GalleryScreen(
     val galleryState by viewModel.galleryState.collectAsState()
     val operationResult by viewModel.operationResult.collectAsState()
     
-    var showDeleteDialog by remember { mutableStateOf(false) }
-
     LaunchedEffect(Unit) {
         viewModel.loadGallery()
     }
@@ -61,6 +57,12 @@ fun GalleryScreen(
     val allowVideos = picker?.types?.videos != false
     val showVideos = !allowImages || (allowVideos && galleryState.selectedTab == 1)
     val folders = if (showVideos) videos else images
+
+    fun openMedia(folder: GalleryFolder, item: FileItem) {
+        val paths = folder.items.map { it.path }
+        val index = paths.indexOf(item.path).coerceAtLeast(0)
+        if (item.isVideo) onOpenVideo(paths, index) else onOpenImage(paths, index)
+    }
 
     if (picker != null) BackHandler { picker.cancel() }
 
@@ -177,11 +179,7 @@ fun GalleryScreen(
                         when {
                             picker != null -> picker.select(item.path, item.mimeType)
                             galleryState.isSelectionMode -> viewModel.toggleGalleryItemSelection(item.path)
-                            else -> {
-                                val paths = folder.items.map { it.path }
-                                val index = paths.indexOf(item.path).coerceAtLeast(0)
-                                if (showVideos) onOpenVideo(paths, index) else onOpenImage(paths, index)
-                            }
+                            else -> openMedia(folder, item)
                         }
                     },
                     onItemLongClick = { if (picker == null) viewModel.toggleGalleryItemSelection(it.path) },
@@ -190,34 +188,27 @@ fun GalleryScreen(
             }
         }
 
-        // Selection action bar
-        if (galleryState.isSelectionMode && galleryState.selectedItems.isNotEmpty()) {
+        if (galleryState.isSelectionMode) {
+            val items = viewModel.getSelectedGalleryItems()
             SelectionActionBar(
-                selectedCount = galleryState.selectedItems.size,
-                onCopy = { 
-                    viewModel.copyToClipboard(viewModel.getSelectedGalleryItems())
+                items = items,
+                onClear = viewModel::clearGallerySelection,
+                onOpen = { item ->
+                    val source = if (item.isVideo) videos else images
+                    source.firstOrNull { item in it.items }?.let { openMedia(it, item) }
+                },
+                onRename = { item, name -> viewModel.rename(item, name, refreshGallery = true) },
+                onCopy = {
+                    viewModel.copyToClipboard(items)
                     viewModel.clearGallerySelection()
                 },
-                onCut = { 
-                    viewModel.cutToClipboard(viewModel.getSelectedGalleryItems())
+                onCut = {
+                    viewModel.cutToClipboard(items)
                     viewModel.clearGallerySelection()
                 },
-                onDelete = { showDeleteDialog = true },
-                onShare = {
-                    FileUtils.shareFiles(context, viewModel.getSelectedGalleryItems())
-                    viewModel.clearGallerySelection()
-                }
+                onDelete = viewModel::deleteSelectedGalleryItems
             )
         }
-    }
-
-    // Delete confirmation
-    if (showDeleteDialog) {
-        DeleteConfirmationDialog(
-            itemCount = galleryState.selectedItems.size,
-            onDismiss = { showDeleteDialog = false },
-            onConfirm = { viewModel.deleteSelectedGalleryItems() }
-        )
     }
 }
 

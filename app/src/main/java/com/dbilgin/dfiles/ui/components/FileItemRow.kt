@@ -4,7 +4,13 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -37,6 +43,7 @@ fun FileItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(backgroundColor)
+            .semantics { if (isSelectionMode) selected = isSelected }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -44,13 +51,8 @@ fun FileItemRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Selection checkbox or file icon/thumbnail
         if (isSelectionMode) {
-            Checkbox(
-                checked = isSelected,
-                onCheckedChange = { onClick() },
-                modifier = Modifier.padding(end = 12.dp)
-            )
+            SelectionIndicator(isSelected, Modifier.padding(end = 16.dp))
         }
 
         // Thumbnail or Icon
@@ -139,6 +141,7 @@ fun FileItemGrid(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics { if (isSelectionMode) selected = isSelected }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -178,13 +181,7 @@ fun FileItemGrid(
                 }
 
                 if (isSelectionMode) {
-                    Checkbox(
-                        checked = isSelected,
-                        onCheckedChange = { onClick() },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                    )
+                    SelectionIndicator(isSelected, Modifier.align(Alignment.TopEnd).padding(6.dp))
                 }
             }
 
@@ -198,4 +195,14 @@ fun FileItemGrid(
             )
         }
     }
+}
+
+@Composable
+private fun SelectionIndicator(checked: Boolean, modifier: Modifier) {
+    Icon(
+        imageVector = if (checked) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+        contentDescription = null,
+        tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        modifier = modifier.size(24.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
+    )
 }

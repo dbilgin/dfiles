@@ -223,11 +223,16 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun visibleFiles(): List<FileItem> {
+        val search = _searchState.value
+        return if (search.isSearching && search.query.isNotBlank()) search.results else _fileListState.value.files
+    }
+
     fun selectAll() {
-        val allPaths = _fileListState.value.files.map { it.path }.toSet()
+        val allPaths = visibleFiles().map { it.path }.toSet()
         _selectionState.value = _selectionState.value.copy(
             selectedFiles = allPaths,
-            isSelectionMode = true
+            isSelectionMode = allPaths.isNotEmpty()
         )
     }
 
@@ -236,9 +241,8 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getSelectedFileItems(): List<FileItem> {
-        return _fileListState.value.files.filter { 
-            _selectionState.value.selectedFiles.contains(it.path) 
-        }
+        val paths = _selectionState.value.selectedFiles
+        return visibleFiles().filter { it.path in paths }
     }
 
     // Clipboard operations
@@ -338,13 +342,20 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun rename(fileItem: FileItem, newName: String) {
+    private fun refreshAfterItemChange(refreshGallery: Boolean) {
+        refreshCurrentDirectory()
+        if (refreshGallery) loadGallery()
+        val currentSearch = _searchState.value
+        if (currentSearch.isSearching && currentSearch.query.isNotBlank()) search(currentSearch.query)
+    }
+
+    fun rename(fileItem: FileItem, newName: String, refreshGallery: Boolean = false) {
         viewModelScope.launch {
             val result = repository.rename(File(fileItem.path), newName)
             result.fold(
                 onSuccess = {
                     _operationResult.value = OperationResult.Success("Renamed successfully")
-                    refreshCurrentDirectory()
+                    refreshAfterItemChange(refreshGallery)
                 },
                 onFailure = { error ->
                     _operationResult.value = OperationResult.Error(error.message ?: "Failed to rename")
@@ -371,7 +382,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
             )
             
             clearSelection()
-            refreshCurrentDirectory()
+            refreshAfterItemChange(refreshGallery = false)
         }
     }
 
@@ -514,7 +525,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { count ->
                     _operationResult.value = OperationResult.Success("Deleted $count item(s)")
                     clearGallerySelection()
-                    loadGallery() // Refresh gallery
+                    refreshAfterItemChange(refreshGallery = true)
                 },
                 onFailure = { error ->
                     _operationResult.value = OperationResult.Error(error.message ?: "Failed to delete")

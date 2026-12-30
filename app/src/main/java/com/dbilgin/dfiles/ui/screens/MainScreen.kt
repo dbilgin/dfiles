@@ -28,6 +28,11 @@ fun MainScreen(
 ) {
     // Use initialTab as key to ensure tab resets when route changes
     var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+    val selecting = when (selectedTab) {
+        MainTab.FILES -> viewModel.selectionState.collectAsState().value.isSelectionMode
+        MainTab.GALLERY -> viewModel.galleryState.collectAsState().value.isSelectionMode
+        MainTab.SETTINGS -> false
+    }
     val storageVolumes by viewModel.storageVolumes.collectAsState()
     
     val fileListState by viewModel.fileListState.collectAsState()
@@ -45,7 +50,7 @@ fun MainScreen(
 
     Scaffold(
         bottomBar = {
-            if (picker == null || picker.types.images || picker.types.videos) NavigationBar {
+            if (!selecting && (picker == null || picker.types.images || picker.types.videos)) NavigationBar {
                 NavigationBarItem(
                     icon = { Icon(Icons.Filled.Folder, contentDescription = "Files") },
                     label = { Text("Files") },
@@ -126,11 +131,13 @@ private fun FilesTabContent(
 ) {
     val fileListState by viewModel.fileListState.collectAsState()
 
+    val selection by viewModel.selectionState.collectAsState()
     var showStorageSelector by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top bar with storage selector
-        TopAppBar(
+        if (selection.isSelectionMode) {
+            Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+        } else TopAppBar(
             navigationIcon = {
                 if (picker != null) IconButton(onClick = picker.cancel) {
                     Icon(Icons.Filled.Close, "Cancel")

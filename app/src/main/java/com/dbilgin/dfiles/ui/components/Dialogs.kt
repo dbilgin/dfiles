@@ -162,6 +162,7 @@ fun RenameDialog(
 @Composable
 fun DeleteConfirmationDialog(
     itemCount: Int,
+    itemName: String? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -177,7 +178,9 @@ fun DeleteConfirmationDialog(
         title = { Text("Delete") },
         text = {
             Text(
-                if (itemCount == 1) {
+                if (itemName != null) {
+                    "Delete “$itemName”? This action cannot be undone."
+                } else if (itemCount == 1) {
                     "Are you sure you want to delete this item? This action cannot be undone."
                 } else {
                     "Are you sure you want to delete $itemCount items? This action cannot be undone."
@@ -232,6 +235,28 @@ fun FileDetailsDialog(
                 Text("Close")
             }
         }
+    )
+}
+
+@Composable
+fun SelectionDetailsDialog(items: List<FileItem>, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val files = items.filterNot { it.isDirectory }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Info, contentDescription = null) },
+        title = { Text("Details") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DetailRow("Files", files.size.toString())
+                DetailRow("Folders", (items.size - files.size).toString())
+                if (files.isNotEmpty()) {
+                    val size = android.text.format.Formatter.formatFileSize(context, files.sumOf { it.size })
+                    DetailRow("Size of selected files", size)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
 
@@ -320,18 +345,18 @@ fun SortDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileActionsSheet(
-    fileItem: FileItem,
+    items: List<FileItem>,
     onDismiss: () -> Unit,
-    onOpen: () -> Unit,
+    onOpen: (FileItem) -> Unit,
     onOpenWith: () -> Unit,
     onRename: () -> Unit,
     onCopy: () -> Unit,
     onCut: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
-    onDetails: () -> Unit,
-    onSelect: (() -> Unit)? = null
+    onDetails: () -> Unit
 ) {
+    val single = items.singleOrNull()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -343,64 +368,55 @@ fun FileActionsSheet(
                 .padding(bottom = 32.dp)
         ) {
             Text(
-                text = fileItem.name,
+                text = single?.name ?: "${items.size} selected",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             )
             
             HorizontalDivider()
             
-            if (onSelect != null) {
+            if (single != null) {
                 ListItem(
-                    headlineContent = { Text("Select") },
-                    leadingContent = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
-                    modifier = Modifier.clickable { onSelect(); onDismiss() }
+                    headlineContent = { Text("Open") },
+                    leadingContent = { Icon(Icons.Filled.OpenInNew, contentDescription = null) },
+                    modifier = Modifier.clickable { onOpen(single) }
                 )
-                HorizontalDivider()
-            }
-            
-            ListItem(
-                headlineContent = { Text("Open") },
-                leadingContent = { Icon(Icons.Filled.OpenInNew, contentDescription = null) },
-                modifier = Modifier.clickable { onOpen(); onDismiss() }
-            )
-            
-            if (!fileItem.isDirectory) {
+                if (!single.isDirectory) {
+                    ListItem(
+                        headlineContent = { Text("Open with") },
+                        leadingContent = { Icon(Icons.Filled.Apps, contentDescription = null) },
+                        modifier = Modifier.clickable(onClick = onOpenWith)
+                    )
+                }
                 ListItem(
-                    headlineContent = { Text("Open with") },
-                    leadingContent = { Icon(Icons.Filled.Apps, contentDescription = null) },
-                    modifier = Modifier.clickable { onOpenWith(); onDismiss() }
+                    headlineContent = { Text("Rename") },
+                    leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                    modifier = Modifier.clickable(onClick = onRename)
                 )
             }
 
             ListItem(
-                headlineContent = { Text("Rename") },
-                leadingContent = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                modifier = Modifier.clickable { onRename(); onDismiss() }
-            )
-            
-            ListItem(
                 headlineContent = { Text("Copy") },
                 leadingContent = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
-                modifier = Modifier.clickable { onCopy(); onDismiss() }
+                modifier = Modifier.clickable(onClick = onCopy)
             )
             
             ListItem(
                 headlineContent = { Text("Cut") },
                 leadingContent = { Icon(Icons.Filled.ContentCut, contentDescription = null) },
-                modifier = Modifier.clickable { onCut(); onDismiss() }
+                modifier = Modifier.clickable(onClick = onCut)
             )
             
             ListItem(
                 headlineContent = { Text("Share") },
                 leadingContent = { Icon(Icons.Filled.Share, contentDescription = null) },
-                modifier = Modifier.clickable { onShare(); onDismiss() }
+                modifier = Modifier.clickable(onClick = onShare)
             )
             
             ListItem(
                 headlineContent = { Text("Details") },
                 leadingContent = { Icon(Icons.Filled.Info, contentDescription = null) },
-                modifier = Modifier.clickable { onDetails(); onDismiss() }
+                modifier = Modifier.clickable(onClick = onDetails)
             )
             
             HorizontalDivider()
@@ -419,9 +435,8 @@ fun FileActionsSheet(
                         tint = MaterialTheme.colorScheme.error
                     ) 
                 },
-                modifier = Modifier.clickable { onDelete(); onDismiss() }
+                modifier = Modifier.clickable(onClick = onDelete)
             )
         }
     }
 }
-

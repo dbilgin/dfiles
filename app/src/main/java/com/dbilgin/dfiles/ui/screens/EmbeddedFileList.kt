@@ -46,13 +46,8 @@ fun EmbeddedFileList(
     // Dialog states
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showNewFileDialog by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf<FileItem?>(null) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
-    var showDetailsDialog by remember { mutableStateOf<FileItem?>(null) }
     var openWith by remember { mutableStateOf<FileItem?>(null) }
-    var showActionsSheet by remember { mutableStateOf<FileItem?>(null) }
-    var fileToDelete by remember { mutableStateOf<FileItem?>(null) }
 
     fun openItem(item: FileItem) {
         handleFileOpen(item, viewModel, context, onOpenImage, onOpenVideo, picker) {
@@ -109,7 +104,7 @@ fun EmbeddedFileList(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Search bar or breadcrumb/actions
-        if (searchState.isSearching) {
+        if (searchState.isSearching && !selectionState.isSelectionMode) {
             SearchBarCompact(
                 query = searchState.query,
                 onQueryChange = { viewModel.search(it) },
@@ -188,7 +183,7 @@ fun EmbeddedFileList(
                                         onItemClick(fileItem)
                                     },
                                     onLongClick = {
-                                        if (picker == null) showActionsSheet = fileItem
+                                        if (picker == null) viewModel.toggleFileSelection(fileItem.path)
                                     }
                                 )
                                 HorizontalDivider()
@@ -211,7 +206,7 @@ fun EmbeddedFileList(
                                         onItemClick(fileItem)
                                     },
                                     onLongClick = {
-                                        if (picker == null) showActionsSheet = fileItem
+                                        if (picker == null) viewModel.toggleFileSelection(fileItem.path)
                                     }
                                 )
                             }
@@ -246,17 +241,16 @@ fun EmbeddedFileList(
             }
         }
 
-        // Selection action bar
-        if (selectionState.isSelectionMode && selectionState.selectedFiles.isNotEmpty()) {
+        if (selectionState.isSelectionMode) {
+            val items = viewModel.getSelectedFileItems()
             SelectionActionBar(
-                selectedCount = selectionState.selectedFiles.size,
-                onCopy = { viewModel.copyToClipboard(viewModel.getSelectedFileItems()) },
-                onCut = { viewModel.cutToClipboard(viewModel.getSelectedFileItems()) },
-                onDelete = { showDeleteDialog = true },
-                onShare = {
-                    FileUtils.shareFiles(context, viewModel.getSelectedFileItems())
-                    viewModel.clearSelection()
-                }
+                items = items,
+                onClear = viewModel::clearSelection,
+                onOpen = ::openItem,
+                onRename = { item, name -> viewModel.rename(item, name) },
+                onCopy = { viewModel.copyToClipboard(items) },
+                onCut = { viewModel.cutToClipboard(items) },
+                onDelete = viewModel::deleteSelected
             )
         }
     }
@@ -276,30 +270,6 @@ fun EmbeddedFileList(
         )
     }
 
-    showRenameDialog?.let { fileItem ->
-        RenameDialog(
-            currentName = fileItem.name,
-            onDismiss = { showRenameDialog = null },
-            onRename = { viewModel.rename(fileItem, it) }
-        )
-    }
-
-    if (showDeleteDialog) {
-        DeleteConfirmationDialog(
-            itemCount = selectionState.selectedFiles.size,
-            onDismiss = { showDeleteDialog = false },
-            onConfirm = { viewModel.deleteSelected() }
-        )
-    }
-
-    fileToDelete?.let { fileItem ->
-        DeleteConfirmationDialog(
-            itemCount = 1,
-            onDismiss = { fileToDelete = null },
-            onConfirm = { viewModel.deleteFile(fileItem); fileToDelete = null }
-        )
-    }
-
     if (showSortDialog) {
         SortDialog(
             currentSortType = fileListState.sortType,
@@ -310,30 +280,7 @@ fun EmbeddedFileList(
         )
     }
 
-    showDetailsDialog?.let { fileItem ->
-        FileDetailsDialog(fileItem = fileItem, onDismiss = { showDetailsDialog = null })
-    }
-
     openWith?.let { OpenWithSheet(it) { openWith = null } }
-
-    showActionsSheet?.let { fileItem ->
-        FileActionsSheet(
-            fileItem = fileItem,
-            onDismiss = { showActionsSheet = null },
-            onOpen = { openItem(fileItem) },
-            onOpenWith = { openWith = fileItem },
-            onRename = { showRenameDialog = fileItem },
-            onCopy = { viewModel.copyToClipboard(listOf(fileItem)) },
-            onCut = { viewModel.cutToClipboard(listOf(fileItem)) },
-            onDelete = { fileToDelete = fileItem },
-            onShare = { FileUtils.shareFile(context, fileItem) },
-            onDetails = { showDetailsDialog = fileItem },
-            onSelect = {
-                // Enter selection mode and select this item
-                viewModel.toggleFileSelection(fileItem.path)
-            }
-        )
-    }
 }
 
 private fun handleFileOpen(
