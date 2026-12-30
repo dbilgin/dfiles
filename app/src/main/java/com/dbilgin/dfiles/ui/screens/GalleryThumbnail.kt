@@ -36,7 +36,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-private val previewSlots = Semaphore(2)
+// Decode a full four-column row concurrently, with bounded SFTP channels and video decoders.
+private val previewSlots = Semaphore(4)
 
 @Composable
 internal fun ConnectedThumbnail(remote: RemoteFiles, item: FileItem, online: Boolean) {

@@ -10,9 +10,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -20,6 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -93,7 +93,7 @@ fun GalleryScreen(
     val folders = if (showVideos) videos else images
 
     fun openMedia(folder: GalleryFolder, item: FileItem) {
-        val paths = folder.items.map { it.path }
+        val paths = folder.visibleItems.map { it.path }
         val index = paths.indexOf(item.path).coerceAtLeast(0)
         if (item.path.connectedRoot() != null) viewer = folder to index
         else if (item.isVideo) onOpenVideo(paths, index) else onOpenImage(paths, index)
@@ -162,7 +162,10 @@ fun GalleryScreen(
                         maxLines = 1
                     )
                 }
-                val suffix = if (galleryState.nextPage != null) "+" else ""
+                val showCounts = !galleryState.isSelectionMode && requested.isNotEmpty()
+                val counting = galleryState.isLoading || requested.any {
+                    it.root !in galleryState.online && it.root !in galleryState.offline
+                }
                 TabRow(
                     selectedTabIndex = galleryState.selectedTab,
                     modifier = Modifier.weight(1f)
@@ -171,9 +174,7 @@ fun GalleryScreen(
                         selected = galleryState.selectedTab == 0,
                         onClick = { viewModel.setGalleryTab(0) },
                         text = {
-                            val label = if (galleryState.isSelectionMode || requested.isEmpty()) "Images"
-                                else "Images (${images.sumOf { it.items.size }}$suffix)"
-                            Text(label, maxLines = 1)
+                            MediaTabLabel("Images", images, showCounts, counting, galleryState.offline.isNotEmpty())
                         },
                         icon = { Icon(Icons.Filled.Image, null) }
                     )
@@ -181,9 +182,7 @@ fun GalleryScreen(
                         selected = galleryState.selectedTab == 1,
                         onClick = { viewModel.setGalleryTab(1) },
                         text = {
-                            val label = if (galleryState.isSelectionMode || requested.isEmpty()) "Videos"
-                                else "Videos (${videos.sumOf { it.items.size }}$suffix)"
-                            Text(label, maxLines = 1)
+                            MediaTabLabel("Videos", videos, showCounts, counting, galleryState.offline.isNotEmpty())
                         },
                         icon = { Icon(Icons.Filled.VideoLibrary, null) }
                     )
@@ -224,24 +223,6 @@ fun GalleryScreen(
                         Text("Loading folder…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                folders.isEmpty() && galleryState.nextPage != null -> {
-                    // A mixed directory may start with many pages of the other type. Search
-                    // further only when asked, and pause again at the first matching page.
-                    var finding by remember(root, locations, showVideos) { mutableStateOf(false) }
-                    val more = galleryState.nextPage
-                    LaunchedEffect(finding, more) { if (finding) more?.invoke() }
-                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (finding) {
-                            CircularProgressIndicator()
-                            TextButton(onClick = { finding = false }) { Text("Stop") }
-                        } else {
-                            Text(if (showVideos) "No videos loaded yet" else "No images loaded yet")
-                            Button(onClick = { finding = true }) {
-                                Text(if (showVideos) "Find videos" else "Find images")
-                            }
-                        }
-                    }
-                }
                 folders.isEmpty() && galleryState.offline.isNotEmpty() -> {
                     EmptyState("No cached media to show", Icons.Default.CloudOff)
                 }
@@ -251,7 +232,7 @@ fun GalleryScreen(
                 }
                 else -> key(root, locations, showVideos) {
                     FolderList(
-                        more = galleryState.nextPage,
+                        more = { viewModel.revealGalleryPage(it, showVideos) },
                         folders = folders,
                         remote = viewModel.remote,
                         online = galleryState.online,
@@ -269,7 +250,6 @@ fun GalleryScreen(
                     )
                 }
             }
-            if (galleryState.isLoading && folders.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
 
         if (galleryState.isSelectionMode) {
@@ -315,8 +295,28 @@ private fun EmptyState(message: String, icon: androidx.compose.ui.graphics.vecto
 }
 
 @Composable
+private fun CountProgress(label: String) {
+    CircularProgressIndicator(
+        modifier = Modifier.size(14.dp).semantics { contentDescription = label },
+        strokeWidth = 2.dp
+    )
+}
+
+@Composable
+internal fun MediaTabLabel(
+    title: String, folders: List<GalleryFolder>, showCounts: Boolean, counting: Boolean, offline: Boolean
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val label = if (!showCounts || counting || offline) title
+            else "$title (${folders.sumOf { it.items.size }})"
+        Text(label, maxLines = 1)
+        if (showCounts && counting) CountProgress("Counting $title")
+    }
+}
+
+@Composable
 private fun FolderList(
-    more: (() -> Unit)?,
+    more: (String) -> Unit,
     remote: RemoteFiles,
     online: Set<String>,
     folders: List<GalleryFolder>,
@@ -327,21 +327,7 @@ private fun FolderList(
     showPlayIcon: Boolean
 ) {
     // One lazy grid keeps a large album from composing every thumbnail at once.
-    val grid = rememberLazyGridState()
-    val expanded = folders.any { it.isExpanded }
-    LaunchedEffect(grid, more, expanded) {
-        if (more == null || !expanded) return@LaunchedEffect
-        snapshotFlow {
-            val layout = grid.layoutInfo
-            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-            // A sparse page (for example one photo among 39 videos) must not
-            // automatically drain the whole directory while the user is at the top.
-            grid.canScrollBackward && last >= 0 && last >= layout.totalItemsCount - 9
-        }.first { it }
-        more()
-    }
     LazyVerticalGrid(
-        state = grid,
         columns = GridCells.Fixed(4),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(8.dp),
@@ -352,7 +338,7 @@ private fun FolderList(
             item(key = "header_${folder.path}", span = { GridItemSpan(maxLineSpan) }) {
                 FolderHeader(folder) { onFolderToggle(folder.path) }
             }
-            if (folder.isExpanded) items(folder.items, key = { it.path }) { item ->
+            if (folder.isExpanded) items(folder.visibleItems, key = { it.path }) { item ->
                 MediaGridItem(
                     remote, item, item.path.connectedRoot() in online,
                     isSelected = item.path in selectedItems,
@@ -361,12 +347,11 @@ private fun FolderList(
                     showPlayIcon = showPlayIcon
                 )
             }
-        }
-        if (more != null && expanded) {
-            item(key = "next-page", span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                    if (grid.canScrollBackward) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else TextButton(onClick = more) { Text("Load more") }
+            if (folder.isExpanded && folder.hasMore) {
+                item(key = "more_${folder.path}", span = { GridItemSpan(maxLineSpan) }) {
+                    // Compose requests this marker as the grid reaches this album's next page.
+                    LaunchedEffect(folder.limit) { more(folder.path) }
+                    Spacer(Modifier.height(1.dp))
                 }
             }
         }
@@ -374,7 +359,7 @@ private fun FolderList(
 }
 
 @Composable
-private fun FolderHeader(
+internal fun FolderHeader(
     folder: GalleryFolder,
     onToggle: () -> Unit
 ) {
@@ -405,11 +390,18 @@ private fun FolderHeader(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Medium
                 )
-                Text(
-                    if (folder.items.size == 1) "1 item" else "${folder.items.size} items",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Box(Modifier.heightIn(min = 16.dp), contentAlignment = Alignment.CenterStart) {
+                    if (folder.counting) CountProgress("Counting ${folder.name}")
+                    else Text(
+                        when (val total = folder.total) {
+                            null -> "${folder.items.size} cached"
+                            1 -> "1 item"
+                            else -> "$total items"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

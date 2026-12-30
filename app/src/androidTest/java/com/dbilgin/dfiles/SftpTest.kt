@@ -126,7 +126,7 @@ class SftpTest {
         Unit
     }
 
-    @Test fun galleryWaitsForScrollAndCancelsBetweenSftpPages() = runBlocking {
+    @Test fun galleryCountsBothTypesBeforeScrollingAndRevealsThemIndependently() = runBlocking {
         val pinned = verified()
         val root = pinned.root
         val album = "$root/large"
@@ -139,31 +139,26 @@ class SftpTest {
             remote.volume(root).use { volume ->
                 volume.mkdir(album)
                 repeat(85) { volume.write("$album/$it.jpg").close() }
+                repeat(53) { volume.write("$album/$it.mp4").close() }
             }
             model.chooseGalleryFolder(root, album)
             val requested = listOf(GallerySource(root, pinned.name, true, album))
-            fun start() = launch { model.scanGallery(root, requested) }
-            suspend fun waitForPage(size: Int) = withTimeout(10_000) {
-                model.galleryState.first { state ->
-                    state.nextPage != null && state.imageFolders.singleOrNull()?.items?.size == size
-                }
-            }
-            val listing = start()
-            val first = waitForPage(40)
-            delay(300)
-            assertEquals(40, model.galleryState.value.imageFolders.single().items.size)
-            first.nextPage!!.invoke()
-            val second = waitForPage(80)
-            assertEquals(first.imageFolders.single().items, second.imageFolders.single().items.take(40))
-            second.nextPage!!.invoke()
-            withTimeout(10_000) { listing.join() }
-            val done = model.galleryState.value
-            assertNull(done.nextPage)
-            assertEquals(85, done.imageFolders.single().items.distinctBy { it.path }.size)
-
-            val refresh = start()
-            waitForPage(40)
-            withTimeout(5_000) { refresh.cancelAndJoin() }
+            withTimeout(10_000) { model.scanGallery(root, requested) }
+            val first = model.galleryState.value
+            assertFalse(first.isLoading)
+            assertEquals(85, first.imageFolders.single().total)
+            assertEquals(53, first.videoFolders.single().total)
+            assertEquals(40, first.imageFolders.single().visibleItems.size)
+            assertEquals(40, first.videoFolders.single().visibleItems.size)
+            model.revealGalleryPage(album, videos = true)
+            val second = model.galleryState.value
+            assertEquals(53, second.videoFolders.single().visibleItems.size)
+            assertEquals(40, second.imageFolders.single().visibleItems.size)
+            model.revealGalleryPage(album, videos = false)
+            assertEquals(80, model.galleryState.value.imageFolders.single().visibleItems.size)
+            assertEquals(85, model.galleryState.value.imageFolders.single().total)
+            assertEquals(53, model.galleryState.value.videoFolders.single().total)
+            assertEquals(138, remote.library.cached(root).size)
             remote.volume(root).use { assertTrue(it.stat(album)!!.isDirectory) }
         } finally {
             remote.store.save(pinned, null)

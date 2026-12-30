@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.util.AtomicFile
 import android.util.Base64
 import com.dbilgin.dfiles.data.model.FileItem
-import com.dbilgin.dfiles.data.sftp.Volume
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,50 +95,59 @@ internal class GalleryLibrary(context: Context, private val scope: CoroutineScop
             }
     }
 
-    // Each directory owns its own index, so a failed refresh can never show another folder.
-    private fun pageFile(root: String, folder: String, page: Int) =
-        AtomicFile(File(directory(root), mediaKey(folder) + "-$page.json"))
+    // Only a completed metadata pass replaces the last good offline listing. Stream
+    // individual rows so large folders don't require one giant JSON object in memory.
+    private fun index(root: String, folder: String) = File(directory(root), mediaKey(folder) + ".listing")
 
-    @Synchronized fun cached(root: String, page: Int = 0): List<FileItem> = runCatching {
+    fun cached(root: String): List<FileItem> = runCatching {
         if (!isIncluded(root)) return emptyList()
         val folder = folder(root) ?: return emptyList()
-        val rows = JSONArray(pageFile(root, folder, page).readFully().toString(Charsets.UTF_8))
-        List(rows.length()) { i ->
-            val row = rows.getJSONArray(i)
+        val file = index(root, folder)
+        fun decode(row: JSONArray): FileItem {
             val name = row.getString(0)
             val path = row.getString(1)
             require(path.connectedRoot() == root && path.substringBeforeLast('/') == folder)
-            FileItem(name, path, false, row.getLong(2), row.getLong(3),
+            return FileItem(name, path, false, row.getLong(2), row.getLong(3),
                 name.substringAfterLast('.', "").lowercase(), row.getString(4),
                 canCreate = false, canRename = false, canDelete = false, canMove = false)
         }
+        if (file.isFile) file.useLines { lines -> lines.map { decode(JSONArray(it)) }.toList() }
+        else buildList {
+            // 2.7 may only have cached the pages the user visited.
+            val prefix = mediaKey(folder)
+            var page = 0
+            while (true) {
+                val legacy = File(directory(root), "$prefix-${page++}.json")
+                if (!legacy.exists()) break
+                val rows = JSONArray(AtomicFile(legacy).readFully().toString(Charsets.UTF_8))
+                for (i in 0 until rows.length()) add(decode(rows.getJSONArray(i)))
+                if (rows.length() < GALLERY_PAGE_SIZE) break
+            }
+        }
     }.getOrDefault(emptyList())
 
-    @Synchronized fun savePage(root: String, folder: String, page: Int, media: List<FileItem>, last: Boolean) {
+    suspend fun saveListing(root: String, folder: String, media: List<FileItem>) {
         if (!isIncluded(root) || this.folder(root) != folder) return
         val dir = directory(root)
         dir.mkdirs()
-        val rows = JSONArray()
-        for (item in media) {
-            rows.put(JSONArray().put(item.name).put(item.path).put(item.size).put(item.lastModified).put(item.mimeType))
-        }
-        val index = pageFile(root, folder, page)
-        val out = index.startWrite()
+        val target = index(root, folder)
+        val temp = File.createTempFile("listing", ".tmp", dir)
+        val job = currentCoroutineContext().job
         try {
-            out.write(rows.toString().toByteArray())
-            index.finishWrite(out)
-        } catch (e: Exception) {
-            index.failWrite(out)
-            throw e
-        }
-        if (last) {
-            // Only a completed listing can retire pages past the end of the folder.
-            val prefix = mediaKey(folder) + "-"
-            dir.listFiles()?.filter { it.extension == "json" }?.forEach {
-                val n = it.nameWithoutExtension.removePrefix(prefix).toIntOrNull()
-                if (n == null || n > page) it.delete()
+            temp.bufferedWriter().use { out ->
+                for (item in media) {
+                    job.ensureActive()
+                    out.appendLine(JSONArray().put(item.name).put(item.path).put(item.size)
+                        .put(item.lastModified).put(item.mimeType).toString())
+                }
             }
-            AtomicFile(File(dir, "index")).delete() // 2.6 recursive index
-        }
+            synchronized(this) {
+                job.ensureActive()
+                if (!isIncluded(root) || this.folder(root) != folder || !temp.renameTo(target)) return
+                dir.listFiles()?.filter { it.extension == "json" || (it.extension == "listing" && it != target) }
+                    ?.forEach { it.delete() }
+                AtomicFile(File(dir, "index")).delete()
+            }
+        } finally { temp.delete() }
     }
 }

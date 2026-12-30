@@ -74,13 +74,13 @@ its saved folder or use the folder icon to change it. Gallery starts on internal
 **Settings → Include in Gallery**. Turning a source off clears cached media and keeps the
 folder choice. Disconnecting the source removes its choice.
 
-Gallery loads up to 40 media entries at a time and requests more near the end of the grid.
-A **+** beside the count means there may be more. Each batch is sorted newest first.
-If the current tab has too few items to scroll, tap **Load more**.
-If the first batch has only one media type, use **Find images** or **Find videos** in the
-other tab to look ahead. Android providers may fetch a whole directory on their side.
+Gallery counts images and videos in one background pass over the chosen folder's directory
+listing. A spinner replaces the count until the total is known. Each tab can show its first
+40 items while counting continues. The tabs reveal additional batches of 40 independently
+as you scroll, with newer items first within each batch. Only visible tiles request previews.
+Offline folders label their cached item counts separately.
 
-Gallery reuses Files sign-in and SFTP verification. A failed refresh leaves cached pages
+Gallery reuses Files sign-in and SFTP verification. A failed refresh leaves the cached listing
 and previews available read-only. Reconnect your VPN if needed and tap **Retry**.
 Android may reclaim app cache space.
 

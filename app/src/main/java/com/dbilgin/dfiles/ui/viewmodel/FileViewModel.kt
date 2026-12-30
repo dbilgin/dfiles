@@ -26,7 +26,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.CompletableDeferred
 
 enum class ClipboardOperation {
     COPY,
@@ -74,13 +73,19 @@ data class GalleryFolder(
     val name: String,
     val path: String,
     val items: List<FileItem>,
-    val isExpanded: Boolean = true
-)
+    val isExpanded: Boolean = true,
+    val counting: Boolean = false,
+    val cached: Boolean = false,
+    val limit: Int = GALLERY_PAGE_SIZE
+) {
+    val total: Int? get() = if (counting || cached) null else items.size
+    val hasMore: Boolean get() = items.size > limit
+    val visibleItems: List<FileItem> get() = items.subList(0, minOf(items.size, limit))
+}
 
 data class GalleryState(
     val source: String = LOCAL_STORAGE,
     val revision: Int = 0,
-    val nextPage: (() -> Unit)? = null,
     val offline: Map<String, String> = emptyMap(),
     val online: Set<String> = emptySet(),
     val imageFolders: List<GalleryFolder> = emptyList(),
@@ -576,23 +581,20 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
         _galleryState.update { it.copy(revision = it.revision + 1) }
     }
 
-    private data class Page(
+    private data class Listing(
         val root: String,
         val files: List<FileItem>,
-        val replace: Boolean = false,
-        val offline: Boolean = false,
-        val cached: Boolean = false,
-        val more: CompletableDeferred<Unit>? = null
+        val complete: Boolean = false,
+        val cached: Boolean = false
     )
 
-    // Each reader waits independently for the bottom of the visible grid. Cancel its wait when
-    // switching locations, refreshing, or leaving Gallery. Never walk into a child directory.
+    // Totals come from the complete direct-child listing, independent of the number
+    // of grid tiles revealed so far. The first page of either type can appear early.
     internal suspend fun scanGallery(source: String, sources: List<GallerySource>) {
-        val listings = sources.associate { it.root to linkedMapOf<String, FileItem>() }
+        val listings = sources.associate { it.root to emptyList<FileItem>() }.toMutableMap()
         val online = mutableSetOf<String>()
         val errors = mutableMapOf<String, String>()
         val names = sources.associate { it.root to it.title }
-        val waiting = mutableMapOf<String, CompletableDeferred<Unit>>()
         val loading = names.keys.toMutableSet()
         suspend fun publish() {
             val folders = withContext(Dispatchers.Default) {
@@ -600,7 +602,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                     // A local folder can also have a tree grant, or several overlapping grants.
                     // Prefer the local entry when available. Never use document IDs for file access.
                     val local = getInternalStoragePath()
-                    listings.values.flatMap { it.values }.distinctBy { item ->
+                    listings.values.flatten().distinctBy { item ->
                         if (!item.path.startsWith("saf://")) item.path
                         else {
                             val (authority, id) = TreePath.identity(item.path)
@@ -609,7 +611,7 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                             else authority to id
                         }
                     }
-                } else listings.values.flatMap { it.values }
+                } else listings.values.flatten().distinctBy { it.path }
                 // Keep earlier pages in place when a provider returns a newer file later.
                 fun albums(video: Boolean): List<GalleryFolder> = media.filter { it.canPreviewVideo == video }
                     .groupBy { it.path.substringBeforeLast('/') }
@@ -623,28 +625,37 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         val name = if (source == ALL_STORAGE && root != null && path != root)
                             names[root] + " · " + label else label
-                        GalleryFolder(name, path, items)
+                        val location = root ?: LOCAL_STORAGE
+                        GalleryFolder(name, path, items, counting = location in loading,
+                            cached = location in errors)
                     }
                 albums(false) to albums(true)
             }
-            val requests = waiting.values.filterNot { it.isCompleted }
-            val more: (() -> Unit)? = if (requests.isEmpty()) null else ({
-                requests.forEach { it.complete(Unit) }
-            })
             _galleryState.update { current ->
-                val collapsed = (current.imageFolders + current.videoFolders).filterNot { it.isExpanded }.map { it.path }.toSet()
-                fun List<GalleryFolder>.restore() = map { if (it.path in collapsed) it.copy(isExpanded = false) else it }
+                fun List<GalleryFolder>.restore(old: List<GalleryFolder>): List<GalleryFolder> {
+                    val previous = old.associateBy { it.path }
+                    return map { album ->
+                        val prior = previous[album.path]
+                        if (prior == null) album else album.copy(
+                            isExpanded = prior.isExpanded, limit = prior.limit
+                        )
+                    }
+                }
                 val selected = if (current.selectedItems.isEmpty()) emptySet() else
                     (folders.first + folders.second).asSequence().flatMap { it.items.asSequence() }
                         .map { it.path }.filter { it in current.selectedItems }.toSet()
-                current.copy(imageFolders = folders.first.restore(), videoFolders = folders.second.restore(),
+                current.copy(imageFolders = folders.first.restore(current.imageFolders),
+                    videoFolders = folders.second.restore(current.videoFolders),
                     selectedItems = selected, isSelectionMode = selected.isNotEmpty(),
-                    isLoading = loading.isNotEmpty(), nextPage = more, online = online.toSet(), offline = errors.toMap())
+                    isLoading = loading.isNotEmpty(), online = online.toSet(), offline = errors.toMap())
             }
         }
 
-        _galleryState.update { it.copy(isLoading = sources.isNotEmpty(), offline = emptyMap(),
-            online = emptySet(), nextPage = null) }
+        _galleryState.update { state ->
+            state.copy(isLoading = sources.isNotEmpty(), offline = emptyMap(), online = emptySet(),
+                imageFolders = state.imageFolders.map { it.copy(counting = true) },
+                videoFolders = state.videoFolders.map { it.copy(counting = true) })
+        }
         if (sources.isEmpty()) {
             publish()
             return
@@ -655,61 +666,46 @@ class FileViewModel(application: Application) : AndroidViewModel(application) {
                 val folder = requireNotNull(location.folder)
                 val library = remote.library
                 val connected = root != LOCAL_STORAGE
-                suspend fun show(page: Page) {
-                    send(page)
-                    page.more?.await()
-                }
-                if (connected) {
-                    val first = library.cached(root)
-                    if (first.isNotEmpty()) send(Page(root, first, replace = true, cached = true))
-                }
-                var number = 0
-                try {
+                val cached = if (connected) library.cached(root) else emptyList()
+                if (cached.isNotEmpty()) send(Listing(root, cached, cached = true))
+                val files = try {
                     remote.volume(folder).use { volume ->
-                        readGalleryPages(folder, volume) { items, more ->
-                            ensureActive()
-                            if (items.isEmpty()) number = 0
-                            val page = Page(root, items, replace = number == 0,
-                                more = if (more) CompletableDeferred() else null)
-                            send(page)
-                            if (connected) runCatching { library.savePage(root, folder, number, items, !more) }
-                            number++
-                            page.more?.await()
+                        readGalleryListing(folder, volume) { first ->
+                            // Don't shrink a cached gallery to a partial live listing.
+                            if (cached.isEmpty()) trySend(Listing(root, first))
                         }
                     }
                 } catch (e: Exception) {
                     currentCoroutineContext().ensureActive()
-                    // Revert to read-only pages. A temporary outage never removes a location.
-                    var index = 0
-                    var cached = library.cached(root)
-                    while (true) {
-                        val following = if (cached.size == GALLERY_PAGE_SIZE) library.cached(root, index + 1)
-                            else emptyList()
-                        show(Page(root, cached, replace = index == 0, offline = true,
-                            more = if (following.isNotEmpty()) CompletableDeferred() else null))
-                        if (following.isEmpty()) break
-                        index++
-                        cached = following
-                    }
+                    send(Listing(root, cached, complete = true, cached = true))
+                    return@launch
                 }
+                send(Listing(root, files, complete = true))
+                if (connected) runCatching { library.saveListing(root, folder, files) }
             }
-        }.collect { page ->
-            val root = page.root
-            val listing = listings.getValue(root)
-            if (page.replace) listing.clear()
-            for (file in page.files) listing[file.path] = file
-            if (!page.cached) {
-                loading.remove(root)
-                if (page.more != null) waiting[root] = page.more else waiting.remove(root)
-                if (page.offline) {
-                    online.remove(root)
-                    val account = remote.store.server(root)
-                    val message = if (account != null && remote.store.credentials(account) == null)
-                        "Sign-in required" else "Offline or unavailable"
-                    errors[root] = names[root] + " · " + message
-                } else online.add(root)
+        }.collect { result ->
+            val root = result.root
+            listings[root] = result.files
+            if (result.complete) loading.remove(root)
+            if (!result.cached) online.add(root)
+            else if (result.complete) {
+                online.remove(root)
+                val account = remote.store.server(root)
+                val message = if (account != null && remote.store.credentials(account) == null)
+                    "Sign-in required" else "Offline or unavailable"
+                errors[root] = names[root] + " · " + message
             }
             publish()
+        }
+    }
+
+    fun revealGalleryPage(path: String, videos: Boolean) {
+        _galleryState.update { state ->
+            fun List<GalleryFolder>.more() = map {
+                if (it.path == path && it.hasMore) it.copy(limit = it.limit + GALLERY_PAGE_SIZE) else it
+            }
+            if (videos) state.copy(videoFolders = state.videoFolders.more())
+            else state.copy(imageFolders = state.imageFolders.more())
         }
     }
 
