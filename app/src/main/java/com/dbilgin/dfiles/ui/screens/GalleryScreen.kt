@@ -22,10 +22,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.dbilgin.dfiles.data.model.FileItem
@@ -170,22 +172,20 @@ fun GalleryScreen(
                     selectedTabIndex = galleryState.selectedTab,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Tab(
+                    GalleryMediaTab(
                         selected = galleryState.selectedTab == 0,
                         onClick = { viewModel.setGalleryTab(0) },
-                        text = {
-                            MediaTabLabel("Images", images, showCounts, counting, galleryState.offline.isNotEmpty())
-                        },
-                        icon = { Icon(Icons.Filled.Image, null) }
-                    )
-                    Tab(
+                        icon = Icons.Filled.Image
+                    ) {
+                        MediaTabLabel("Images", images, showCounts, counting, galleryState.offline.isNotEmpty())
+                    }
+                    GalleryMediaTab(
                         selected = galleryState.selectedTab == 1,
                         onClick = { viewModel.setGalleryTab(1) },
-                        text = {
-                            MediaTabLabel("Videos", videos, showCounts, counting, galleryState.offline.isNotEmpty())
-                        },
-                        icon = { Icon(Icons.Filled.VideoLibrary, null) }
-                    )
+                        icon = Icons.Filled.VideoLibrary
+                    ) {
+                        MediaTabLabel("Videos", videos, showCounts, counting, galleryState.offline.isNotEmpty())
+                    }
                 }
             } else Spacer(Modifier.weight(1f))
             if (!galleryState.isSelectionMode) {
@@ -302,6 +302,22 @@ private fun CountProgress(label: String) {
     )
 }
 
+// The standard icon/text Tab reserves 16 dp on each side of the text. Use the
+// full slot for larger totals, and allow wrapping with larger system fonts.
+@Composable
+internal fun GalleryMediaTab(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: ImageVector,
+    label: @Composable () -> Unit
+) {
+    Tab(selected = selected, onClick = onClick, modifier = Modifier.heightIn(min = 72.dp)) {
+        Icon(icon, contentDescription = null)
+        Spacer(Modifier.height(6.dp))
+        label()
+    }
+}
+
 @Composable
 internal fun MediaTabLabel(
     title: String, folders: List<GalleryFolder>, showCounts: Boolean, counting: Boolean, offline: Boolean
@@ -309,7 +325,8 @@ internal fun MediaTabLabel(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val label = if (!showCounts || counting || offline) title
             else "$title (${folders.sumOf { it.items.size }})"
-        Text(label, maxLines = 1)
+        Text(label, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+            maxLines = 2, textAlign = TextAlign.Center)
         if (showCounts && counting) CountProgress("Counting $title")
     }
 }
