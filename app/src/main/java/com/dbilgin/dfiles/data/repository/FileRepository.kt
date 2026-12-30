@@ -128,13 +128,17 @@ class FileRepository(private val context: Context) {
         
         val fileItems = filteredFiles.map { FileItem.fromFile(it) }
         
+        sorted(fileItems, sortType, sortOrder)
+    }
+
+    fun sorted(fileItems: List<FileItem>, sortType: SortType, sortOrder: SortOrder): List<FileItem> {
         // Sort: directories first, then files
         val (directories, regularFiles) = fileItems.partition { it.isDirectory }
         
         val sortedDirectories = sortFiles(directories, sortType, sortOrder)
         val sortedFiles = sortFiles(regularFiles, sortType, sortOrder)
         
-        sortedDirectories + sortedFiles
+        return sortedDirectories + sortedFiles
     }
 
     private fun sortFiles(

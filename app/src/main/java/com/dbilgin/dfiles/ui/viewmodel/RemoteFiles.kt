@@ -1,0 +1,129 @@
+package com.dbilgin.dfiles.ui.viewmodel
+
+import android.app.Application
+import com.dbilgin.dfiles.data.model.FileItem
+import com.dbilgin.dfiles.data.sftp.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
+import java.util.UUID
+
+enum class RemoteAction { OPEN, CHOOSE_APP, SHARE }
+data class CachedFiles(val action: RemoteAction, val files: List<FileItem>)
+
+class RemoteFiles(application: Application, private val scope: CoroutineScope) {
+    val store = ServerStore(application)
+    val progress = MutableStateFlow<Progress?>(null)
+    val error = MutableStateFlow<String?>(null)
+    val ready = MutableStateFlow<CachedFiles?>(null)
+    private var running: Job? = null
+    private var retryAction: (() -> Unit)? = null
+    private val cache = File(application.cacheDir, "sftp")
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            store.load()
+            cache.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000L }
+                ?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    fun cancel() { running?.cancel() }
+    fun dismiss() {
+        error.value = null
+        retryAction = null
+    }
+    fun retry() = retryAction?.invoke()
+
+    private fun <T> run(label: String, work: suspend () -> T, done: (T) -> Unit) {
+        if (running?.isCompleted == false) return
+        dismiss()
+        progress.value = Progress(label)
+        running = scope.launch {
+            try {
+                done(withContext(Dispatchers.IO) { work() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error.value = e.sftpMessage()
+                retryAction = { run(label, work, done) }
+            } finally {
+                progress.value = null
+            }
+        }
+    }
+
+    private suspend fun transfers() = Transfers(currentCoroutineContext().job) { progress.value = it }
+
+    fun paste(clipboard: ClipboardState, destination: String, done: () -> Unit) {
+        // A retry resumes at the first uncompleted top-level item.
+        val pending = clipboard.files.toMutableList()
+        val move = clipboard.operation == ClipboardOperation.MOVE
+        run(if (move) "Moving" else "Copying", {
+            val transfer = transfers()
+            store.volume(clipboard.files.first().path).use { from ->
+                store.volume(destination).use { to ->
+                    while (pending.isNotEmpty()) {
+                        transfer.transfer(from, to, pending.first(), destination, move)
+                        pending.removeAt(0)
+                    }
+                }
+            }
+        }) { done() }
+    }
+
+    fun cache(files: List<FileItem>, action: RemoteAction) {
+        run("Downloading", {
+            require(files.none { it.isDirectory }) { "Select files to share. Use Copy for folders." }
+            val transfer = transfers()
+            val folder = File(cache, UUID.randomUUID().toString())
+            check(folder.mkdirs()) { "Could not create temporary folder" }
+            try {
+                store.volume(files.first().path).use { source ->
+                    store.volume(folder.path).use { dest ->
+                        files.mapIndexed { i, file ->
+                            val sub = File(folder, i.toString())
+                            check(sub.mkdir())
+                            transfer.transfer(source, dest, file, sub.path, false)
+                            FileItem.fromFile(File(sub, file.name))
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                folder.deleteRecursively()
+                throw e
+            }
+        }) { ready.value = CachedFiles(action, it) }
+    }
+
+    fun create(folder: String, name: String, directory: Boolean, done: () -> Unit) {
+        run("Creating $name", {
+            checkName(name)
+            store.volume(folder).use { volume ->
+                val path = "$folder/$name"
+                volume.requireFree(path)
+                if (directory) volume.mkdir(path) else volume.write(path).close()
+            }
+        }) { done() }
+    }
+
+    fun rename(file: FileItem, name: String, done: () -> Unit) {
+        run("Renaming ${file.name}", {
+            checkName(name)
+            store.volume(file.path).use { it.rename(file.path, file.path.substringBeforeLast('/') + "/" + name) }
+        }) { done() }
+    }
+
+    fun delete(files: List<FileItem>, done: () -> Unit) {
+        val pending = files.toMutableList()
+        run("Deleting", {
+            val transfer = transfers()
+            store.volume(files.first().path).use { volume ->
+                while (pending.isNotEmpty()) {
+                    transfer.delete(volume, pending.first())
+                    pending.removeAt(0)
+                }
+            }
+        }) { done() }
+    }
+}

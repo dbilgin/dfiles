@@ -100,7 +100,7 @@ private fun FileThumbnail(fileItem: FileItem) {
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        if (fileItem.isImage || fileItem.isVideo) {
+        if (!fileItem.path.startsWith("sftp://") && (fileItem.isImage || fileItem.isVideo)) {
             AsyncImage(
                 model = File(fileItem.path),
                 contentDescription = fileItem.name,
@@ -159,7 +159,7 @@ fun FileItemGrid(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                if (fileItem.isImage || fileItem.isVideo) {
+                if (!fileItem.path.startsWith("sftp://") && (fileItem.isImage || fileItem.isVideo)) {
                     AsyncImage(
                         model = File(fileItem.path),
                         contentDescription = fileItem.name,

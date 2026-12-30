@@ -1,6 +1,8 @@
 package com.dbilgin.dfiles.ui.screens
 
 import android.content.Intent
+import com.dbilgin.dfiles.data.sftp.Server
+import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.clickable
@@ -48,7 +50,7 @@ private const val GITHUB_URL = "https://github.com/dbilgin/dfiles"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(model: FileViewModel, edit: (Server?) -> Unit) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val versionName = try {
@@ -103,6 +105,8 @@ fun SettingsScreen() {
 
             Spacer(modifier = Modifier.height(28.dp))
 
+            Card(Modifier.fillMaxWidth()) { ServerList(model, settings = true, onSelect = edit) }
+            Spacer(modifier = Modifier.height(16.dp))
             FileDefaultsCard()
             Spacer(modifier = Modifier.height(16.dp))
 

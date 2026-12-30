@@ -17,8 +17,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Explicitly NO internet - app is completely offline -->
-    <!-- No INTERNET permission declared -->
+    <!-- User-configured SFTP connections -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".DfilesApp"

@@ -32,7 +32,9 @@ fun SelectionActionBar(
     onRename: (FileItem, String) -> Unit,
     onCopy: () -> Unit,
     onCut: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRemoteShare: (() -> Unit)? = null,
+    onRemoteOpenWith: (() -> Unit)? = null
 ) {
     if (items.isEmpty()) return
     val context = LocalContext.current
@@ -42,7 +44,8 @@ fun SelectionActionBar(
     val dismiss = { panel = MenuPanel.QUICK }
 
     fun share() {
-        FileUtils.shareFiles(context, items)
+        if (items.first().path.startsWith("sftp://")) onRemoteShare?.invoke()
+        else FileUtils.shareFiles(context, items)
         onClear()
     }
 
@@ -66,7 +69,12 @@ fun SelectionActionBar(
             items = items,
             onDismiss = dismiss,
             onOpen = ::open,
-            onOpenWith = { panel = MenuPanel.OPEN_WITH },
+            onOpenWith = {
+                if (single?.path?.startsWith("sftp://") == true) {
+                    onClear()
+                    onRemoteOpenWith?.invoke()
+                } else panel = MenuPanel.OPEN_WITH
+            },
             onRename = { panel = MenuPanel.RENAME },
             onCopy = onCopy,
             onCut = onCut,

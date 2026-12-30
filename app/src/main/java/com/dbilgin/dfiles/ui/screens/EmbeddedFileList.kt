@@ -29,6 +29,8 @@ import com.dbilgin.dfiles.ui.viewmodel.ViewMode
 import com.dbilgin.dfiles.util.FileAppDefaults
 import com.dbilgin.dfiles.util.FileUtils
 import java.io.File
+import com.dbilgin.dfiles.data.sftp.serverRoot
+import com.dbilgin.dfiles.ui.viewmodel.RemoteAction
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,9 +55,27 @@ fun EmbeddedFileList(
     var showSortDialog by remember { mutableStateOf(false) }
     var suggestedApps by remember { mutableStateOf<FileItem?>(null) }
 
+    var openWith by remember { mutableStateOf<FileItem?>(null) }
+    val cached by viewModel.remote.ready.collectAsState()
+
     fun openItem(item: FileItem) {
+        if (item.path.serverRoot() != null && !item.isDirectory) {
+            viewModel.remote.cache(listOf(item), RemoteAction.OPEN)
+            return
+        }
         handleFileOpen(item, viewModel, context, onOpenImage, onOpenVideo, picker) {
             suggestedApps = it
+        }
+    }
+
+    LaunchedEffect(cached) {
+        cached?.let { result ->
+            viewModel.remote.ready.value = null
+            when (result.action) {
+                RemoteAction.OPEN -> openItem(result.files.single())
+                RemoteAction.CHOOSE_APP -> openWith = result.files.single()
+                RemoteAction.SHARE -> FileUtils.shareFiles(context, result.files)
+            }
         }
     }
 
@@ -115,6 +135,7 @@ fun EmbeddedFileList(
                 onQueryChange = { viewModel.search(it) },
                 onClose = { viewModel.stopSearch() },
                 isRecursive = searchState.isRecursive,
+                local = fileListState.currentPath.serverRoot() == null,
                 onToggleRecursive = { viewModel.setRecursiveSearch(!searchState.isRecursive) }
             )
         } else {
@@ -265,6 +286,8 @@ fun EmbeddedFileList(
                 items = items,
                 onClear = viewModel::clearSelection,
                 onOpen = ::openItem,
+                onRemoteShare = { viewModel.remote.cache(items, RemoteAction.SHARE) },
+                onRemoteOpenWith = { viewModel.remote.cache(items, RemoteAction.CHOOSE_APP) },
                 onRename = { item, name -> viewModel.rename(item, name) },
                 onCopy = { viewModel.copyToClipboard(items) },
                 onCut = { viewModel.cutToClipboard(items) },
@@ -300,6 +323,7 @@ fun EmbeddedFileList(
         )
     }
 
+    openWith?.let { OpenWithSheet(it) { openWith = null } }
     suggestedApps?.let { SuggestedAppsSheet(it) { suggestedApps = null } }
 }
 
@@ -381,7 +405,7 @@ private fun BreadcrumbRow(
         // Breadcrumb
         BreadcrumbNavigation(
             currentPath = fileListState.currentPath,
-            rootPath = viewModel.getInternalStoragePath(),
+            rootPath = fileListState.currentPath.serverRoot() ?: viewModel.getInternalStoragePath(),
             onNavigateToPath = { viewModel.loadFiles(it) },
             modifier = Modifier.weight(1f)
         )
@@ -398,6 +422,10 @@ private fun BreadcrumbRow(
                 Icon(Icons.Filled.MoreVert, "More options")
             }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                if (fileListState.currentPath.serverRoot() != null) DropdownMenuItem(
+                    text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) },
+                    onClick = { showMenu = false; viewModel.refreshCurrentDirectory() }
+                )
                 DropdownMenuItem(
                     text = { Text("New folder") },
                     leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null) },
@@ -443,6 +471,7 @@ private fun SearchBarCompact(
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
     isRecursive: Boolean,
+    local: Boolean,
     onToggleRecursive: () -> Unit
 ) {
     Column {
@@ -469,7 +498,7 @@ private fun SearchBarCompact(
                 }
             }
         }
-        Row(
+        if (local) Row(
             modifier = Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -487,7 +516,10 @@ fun BreadcrumbNavigation(
     modifier: Modifier = Modifier
 ) {
     val segments = remember(currentPath, rootPath) {
-        com.dbilgin.dfiles.util.FileUtils.getPathSegments(currentPath, rootPath)
+        if (rootPath.serverRoot() != null) {
+            val names = currentPath.removePrefix(rootPath).split('/').filter { it.isNotEmpty() }
+            names.runningFold("Home" to rootPath) { previous, name -> name to (previous.second + "/" + name) }
+        } else FileUtils.getPathSegments(currentPath, rootPath)
     }
 
     Row(

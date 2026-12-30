@@ -1,6 +1,6 @@
 # dfiles - Android File Manager & Gallery
 
-A simple, offline file manager and gallery app for Android built with Kotlin and Jetpack Compose.
+A local file manager and gallery with optional SFTP storage for Android built with Kotlin and Jetpack Compose.
 
 ## Features
 
@@ -14,7 +14,7 @@ A simple, offline file manager and gallery app for Android built with Kotlin and
   - Video thumbnail support
 - **APK Installation**: Direct APK installation support
 - **Deep Links**: Open files and folders from other apps
-- **Offline Only**: No internet permissions - completely offline functionality
+- **SFTP**: Connect to multiple servers with a password or SSH private key. Local browsing and Gallery work offline.
 
 <img width="300" alt="Screenshot_20260128_172244" src="https://github.com/user-attachments/assets/476d7473-f91f-4921-bf52-552ef61ba745" />
 
@@ -31,6 +31,39 @@ A simple, offline file manager and gallery app for Android built with Kotlin and
 
 - Android 8.0 (API 26) or higher
 - Storage permissions (MANAGE_EXTERNAL_STORAGE for Android 11+)
+
+## Using SFTP
+
+Open **Settings → Remote storage → Add SFTP server** or tap **Select storage** in Files.
+Enter a host, port (usually 22), username and password or choose a private key.
+Set an absolute initial folder, such as `/` or `/home/alex`. This folder becomes Home for that profile.
+Use **Test** or **Save** and compare the SHA-256 host key fingerprint with the server administrator's record
+before trusting it. A changed key blocks the connection. Verify the change independently before removing
+and re-adding the profile. No server, password or API key is bundled in the app.
+
+Profiles are encrypted using Android Keystore and excluded from backups. **Remember credentials**
+also saves the password or imported private key and passphrase in that encrypted file.
+With this option off, sign in again when reopening the profile after a restart.
+To remove a profile and its saved credentials, use the trash icon in Settings.
+
+Use **Select storage** to switch between local and remote folders. To transfer files or folders,
+long-press, choose **More → Copy** or **Cut**, switch to the destination and choose **More options → Paste**.
+Transfers run while the app process is active. Existing names are skipped with an error.
+Retry restarts the unfinished item. Cancellation or a network interruption can leave a partial
+batch or a hidden staging file on a disconnected server. Opening and sharing download a temporary
+copy into the private app cache. Video playback starts after download. Cache folders older than
+one day are cleaned up on startup. External edits to a cached file do not sync back.
+Remote search covers the current folder. Gallery and the Android attachment picker use local storage.
+Symbolic links and special files are omitted from SFTP listings.
+
+### Testing SFTP
+
+On a disposable Android emulator, install the debug app and debug test APKs.
+With Android platform-tools on PATH and Python 3.10+ with `asyncssh` and `bcrypt` installed,
+run `python3 tools/test_sftp.py emulator-5554` using the emulator's serial.
+The fixture binds to loopback only, generates new keys, and uses an isolated temporary directory.
+The two integration tests require this fixture. The separate optional SftpHandshakeTest accepts
+instrumentation arguments `sftpHost`, `sftpPort` and `fingerprint` to verify host identity before authentication.
 
 ## Building
 
@@ -75,6 +108,7 @@ job to restore the download. Reruns of older releases skip publication.
 
 The app requires storage access to function as a file manager:
 
+- **INTERNET** - Connect to user-configured SFTP servers
 - **MANAGE_EXTERNAL_STORAGE** (Android 11+) - Full file system access
 - **READ_EXTERNAL_STORAGE** (Android 10 and below)
 - **WRITE_EXTERNAL_STORAGE** (Android 9 and below)

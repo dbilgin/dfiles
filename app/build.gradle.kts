@@ -45,6 +45,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/versions/**"
         }
     }
 }
@@ -69,7 +70,11 @@ dependencies {
     // ViewModel
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
 
-    // Image loading (offline, no network)
+    // SFTP and the lightweight crypto implementations used by JSch on Android
+    implementation("com.github.mwiede:jsch:2.28.10")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+
+    // Image loading
     implementation("io.coil-kt:coil-compose:2.5.0")
     implementation("io.coil-kt:coil-video:2.5.0")
 

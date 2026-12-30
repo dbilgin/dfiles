@@ -304,7 +304,7 @@ private fun DfilesNavigation(
                 images = images,
                 startIndex = index,
                 onNavigateBack = { navController.popBackStack() },
-                onDelete = { deletedPath ->
+                onDelete = if (images.getOrNull(index)?.startsWith(File(context.cacheDir, "sftp").path + "/") == true) null else { deletedPath ->
                     viewModel.getFileDetails(deletedPath)?.let { viewModel.deleteFile(it) }
                     navController.popBackStack()
                 }
@@ -328,7 +328,7 @@ private fun DfilesNavigation(
                 videos = videos,
                 startIndex = index,
                 onNavigateBack = { navController.popBackStack() },
-                onDelete = { deletedPath ->
+                onDelete = if (videos.getOrNull(index)?.startsWith(File(context.cacheDir, "sftp").path + "/") == true) null else { deletedPath ->
                     viewModel.getFileDetails(deletedPath)?.let { viewModel.deleteFile(it) }
                     navController.popBackStack()
                 }
