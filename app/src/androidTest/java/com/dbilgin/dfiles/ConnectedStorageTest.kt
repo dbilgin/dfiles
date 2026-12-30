@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelStore
 import com.dbilgin.dfiles.data.storage.ALL_STORAGE
 import com.dbilgin.dfiles.data.storage.LOCAL_STORAGE
 import com.dbilgin.dfiles.data.storage.GallerySource
+import com.dbilgin.dfiles.data.storage.GalleryLibrary
 import com.dbilgin.dfiles.ui.viewmodel.FileViewModel
 import kotlinx.coroutines.runBlocking
 import android.database.MatrixCursor
@@ -71,6 +72,7 @@ class ConnectedStorageTest {
             DocumentsContract.getTreeDocumentId(it.uri) == "primary:Documents/CloudDemo" }
         val root = folder.root
         val included = model.remote.library.isIncluded(root)
+        val oldFolder = model.remote.library.folder(root)
         val tree = folders.volume(root)
         val name = "album-" + UUID.randomUUID()
         tree.mkdir(tree.child(root, name))
@@ -83,22 +85,26 @@ class ConnectedStorageTest {
             tree.write(tree.child(parent.path, "clip.mp4")).close()
             tree.write(tree.child(parent.path, "notes.txt")).close()
             assertEquals(LOCAL_STORAGE, model.galleryState.value.source)
-            val requested = listOf(GallerySource(root, folder.title, true))
-            model.selectGallery(root)
+            val requested = listOf(GallerySource(root, folder.title, true, parent.path))
+            model.chooseGalleryFolder(root, parent.path)
+            assertEquals(parent.path, GalleryLibrary(app, this).folder(root))
             model.scanGallery(root, requested)
             val gallery = model.galleryState.value
             assertEquals("photo.png", gallery.imageFolders.single { it.name == name }.items.single().name)
             assertEquals("clip.mp4", gallery.videoFolders.single { it.name == name }.items.single().name)
             assertEquals(setOf(root), gallery.online)
             model.selectGallery(ALL_STORAGE)
-            model.scanGallery(ALL_STORAGE, requested)
+            val localPath = model.getInternalStoragePath() + "/Documents/CloudDemo/" + name
+            model.scanGallery(ALL_STORAGE, listOf(GallerySource(LOCAL_STORAGE, "Phone", true, localPath)) + requested)
             assertEquals(1, model.galleryState.value.imageFolders.count { it.name.endsWith(name) })
             model.includeInGallery(root, false)
             assertFalse(model.remote.library.isIncluded(root))
             assertTrue(model.remote.library.cached(root).isEmpty())
+            assertEquals(parent.path, model.remote.library.folder(root))
             assertNotNull(folders.find(root))
         } finally {
             Transfers(Job()) {}.delete(tree, parent)
+            model.remote.library.choose(root, oldFolder)
             model.includeInGallery(root, included)
             owner.clear()
         }

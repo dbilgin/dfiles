@@ -56,11 +56,12 @@ class SftpTest {
         remote.store.load()
         remote.store.save(pinned, auth)
         val library = remote.library
-        val source = GallerySource(root, pinned.name, true)
+        val source = GallerySource(root, pinned.name, true, album)
         val work = File(app.cacheDir, UUID.randomUUID().toString())
         try {
             assertFalse(library.isIncluded(root))
-            model.selectGallery(root)
+            model.chooseGalleryFolder(root, album)
+            assertEquals(album, GalleryLibrary(app, this).folder(root))
             assertTrue(library.isIncluded(root))
             remote.volume(root).use { volume ->
                 volume.mkdir(album)
@@ -69,6 +70,8 @@ class SftpTest {
                         .compress(Bitmap.CompressFormat.PNG, 100, it))
                 }
                 volume.write("$album/movie.mp4").use { it.write(bytes) }
+                volume.mkdir("$album/sub")
+                volume.write("$album/sub/outside.jpg").close()
                 volume.mkdir("$album/private")
                 volume.write("$album/private/.nomedia").close()
                 volume.write("$album/private/hidden.jpg").close()
@@ -105,13 +108,66 @@ class SftpTest {
             assertEquals(photo.path, cached.path)
             assertNotNull(galleryThumbnail(remote, app.contentResolver, cached, false))
             assertEquals(2, GalleryLibrary(app, this).cached(root).size)
+            library.choose(root, "$album/sub")
+            assertTrue(library.cached(root).isEmpty())
+            library.choose(root, album)
             model.includeInGallery(root, false)
             assertTrue(library.cached(root).isEmpty())
             assertEquals(LOCAL_STORAGE, model.galleryState.value.source)
         } finally {
             remote.store.save(pinned, null)
             library.include(root, false)
+            library.choose(root, null)
             work.deleteRecursively()
+            SftpVolume(Connection(pinned, auth)).use { volume ->
+                volume.stat(album)?.let { Transfers(Job()) {}.delete(volume, it) }
+            }
+        }
+        Unit
+    }
+
+    @Test fun galleryWaitsForScrollAndCancelsBetweenSftpPages() = runBlocking {
+        val pinned = verified()
+        val root = pinned.root
+        val album = "$root/large"
+        lateinit var model: FileViewModel
+        compose.setContent { model = viewModel() }
+        val remote = model.remote
+        remote.store.load()
+        remote.store.save(pinned, auth)
+        try {
+            remote.volume(root).use { volume ->
+                volume.mkdir(album)
+                repeat(85) { volume.write("$album/$it.jpg").close() }
+            }
+            model.chooseGalleryFolder(root, album)
+            val requested = listOf(GallerySource(root, pinned.name, true, album))
+            fun start() = launch { model.scanGallery(root, requested) }
+            suspend fun waitForPage(size: Int) = withTimeout(10_000) {
+                model.galleryState.first { state ->
+                    state.nextPage != null && state.imageFolders.singleOrNull()?.items?.size == size
+                }
+            }
+            val listing = start()
+            val first = waitForPage(40)
+            delay(300)
+            assertEquals(40, model.galleryState.value.imageFolders.single().items.size)
+            first.nextPage!!.invoke()
+            val second = waitForPage(80)
+            assertEquals(first.imageFolders.single().items, second.imageFolders.single().items.take(40))
+            second.nextPage!!.invoke()
+            withTimeout(10_000) { listing.join() }
+            val done = model.galleryState.value
+            assertNull(done.nextPage)
+            assertEquals(85, done.imageFolders.single().items.distinctBy { it.path }.size)
+
+            val refresh = start()
+            waitForPage(40)
+            withTimeout(5_000) { refresh.cancelAndJoin() }
+            remote.volume(root).use { assertTrue(it.stat(album)!!.isDirectory) }
+        } finally {
+            remote.store.save(pinned, null)
+            model.forgetLocation(pinned)
             SftpVolume(Connection(pinned, auth)).use { volume ->
                 volume.stat(album)?.let { Transfers(Job()) {}.delete(volume, it) }
             }
@@ -264,7 +320,10 @@ class SftpTest {
             wait("Verification code")
             compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("012345")
             tap("Verify")
+            wait("No subfolders")
+            tap("Use this folder")
             compose.waitUntil(15000) { profile.root in model.galleryState.value.online }
+            assertEquals(profile.root, model.remote.library.folder(profile.root))
             assertTrue(model.remote.library.isIncluded(profile.root))
             assertEquals(profile.root, model.galleryState.value.source)
         }

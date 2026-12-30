@@ -55,15 +55,32 @@ internal class DocumentVolume(
         )
     }
 
-    private fun query(uri: Uri, parent: String?, path: String? = null): List<FileItem> {
+    private fun <T> readRows(uri: Uri, read: (Cursor) -> T): T {
         val columns = arrayOf(Doc.COLUMN_DOCUMENT_ID, Doc.COLUMN_DISPLAY_NAME, Doc.COLUMN_MIME_TYPE,
             Doc.COLUMN_SIZE, Doc.COLUMN_LAST_MODIFIED, Doc.COLUMN_FLAGS)
         return readProviderCursor({
             checkNotNull(resolver.query(uri, columns, null, null, null)) {
                 "Storage provider unavailable. Check your account and try again."
             }
-        }) { cursor ->
+        }, read)
+    }
+
+    private fun query(uri: Uri, parent: String?, path: String? = null): List<FileItem> =
+        readRows(uri) { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.item(parent, path)) }
+        }
+
+    internal fun visitChildren(path: String, directoriesOnly: Boolean, visit: (FileItem) -> Unit): Boolean {
+        val id = Documents.getDocumentId(uri(path))
+        return readRows(Documents.buildChildDocumentsUriUsingTree(folder.uri, id)) { cursor ->
+            val type = cursor.getColumnIndexOrThrow(Doc.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (directoriesOnly && cursor.getString(type) != Doc.MIME_TYPE_DIR) continue
+                val entry = cursor.item(path)
+                if (!directoriesOnly && entry.name == ".nomedia") return@readRows false
+                visit(entry)
+            }
+            true
         }
     }
 

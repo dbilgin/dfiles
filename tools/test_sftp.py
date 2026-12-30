@@ -85,7 +85,7 @@ async def main():
                     "com.dbilgin.dfiles.test/androidx.test.runner.AndroidJUnitRunner",
                     stdout=subprocess.PIPE, text=True)
                 print(result.stdout)
-                if "OK (6 tests)" not in result.stdout:
+                if "OK (7 tests)" not in result.stdout:
                     sys.exit("SFTP fixture failed")
             finally:
                 adb("reverse", "--remove", port)

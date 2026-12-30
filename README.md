@@ -63,17 +63,26 @@ adb shell am instrument -w -e treeFixture true -e class com.dbilgin.dfiles.Conne
 
 ## Connected Gallery
 
-Gallery starts on **Internal Storage** and has its own storage selector. Tap the storage name
-above **Images** and **Videos** to include and browse a connected Android folder (such as
-Nextcloud) or a saved SFTP server. **All storage** combines phone media with the sources
-enabled under **Settings → Include in Gallery**. Turning a source off clears its Gallery cache
-and leaves the Files connection intact.
+Tap **Choose folder** or the storage icon beside **Images** and **Videos**. Select internal
+storage, an authorized Android folder (such as Nextcloud), or a saved SFTP server. Tap a
+folder to browse deeper, use its check mark to select it directly, or tap **Use this folder**.
+Only photos and videos directly in the selected folder appear. Hidden files are skipped.
 
-Gallery scans from the authorized folder or SFTP profile's initial directory, skipping hidden
-entries and folders containing `.nomedia`. For large collections, choose a specific media
-folder to keep scans short. Gallery reuses Files sign-in and SFTP verification. A failed
-refresh keeps the last completed listing and cached previews read-only. Reconnect your VPN
-if needed and tap **Retry**. Android may reclaim app cache space.
+Gallery remembers a separate folder per location across restarts. Tap a location to reopen
+its saved folder or use the folder icon to change it. Gallery starts on internal storage.
+**All storage** combines your chosen phone folder with the folders enabled under
+**Settings → Include in Gallery**. Turning a source off clears cached media and keeps the
+folder choice. Disconnecting the source removes its choice.
+
+Gallery loads up to 40 media entries at a time and requests more near the end of the grid.
+A **+** beside the count means there may be more. Each batch is sorted newest first.
+If the current tab has too few items to scroll, tap **Load more**.
+If the first batch has only one media type, use **Find images** or **Find videos** in the
+other tab to look ahead. Android providers may fetch a whole directory on their side.
+
+Gallery reuses Files sign-in and SFTP verification. A failed refresh leaves cached pages
+and previews available read-only. Reconnect your VPN if needed and tap **Retry**.
+Android may reclaim app cache space.
 
 Gallery loads previews for visible items. A provider may supply its own thumbnail. For SFTP,
 dfiles reads a limited part of a video or image and uses an embedded preview when available.
@@ -121,8 +130,8 @@ On a disposable Android emulator, install the debug app and debug test APKs.
 With Android platform-tools on PATH and Python 3.10+ with `asyncssh` and `bcrypt` installed,
 run `python3 tools/test_sftp.py emulator-5554` using the emulator's serial.
 The fixture binds to loopback only, generates new keys, and uses an isolated temporary directory.
-The six integration tests use this fixture to cover password and private-key login, both
-two-factor flows, session reuse, expiry, cancellation, incorrect codes, Gallery caching and video range reads. The separate optional SftpHandshakeTest accepts
+The seven integration tests use this fixture to cover password and private-key login, both
+two-factor flows, session reuse, expiry, cancellation, incorrect codes, Gallery paging, caching and video range reads. The separate optional SftpHandshakeTest accepts
 instrumentation arguments `sftpHost`, `sftpPort` and `fingerprint` to verify host identity before authentication.
 
 ## Building

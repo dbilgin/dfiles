@@ -16,18 +16,32 @@ import java.security.MessageDigest
 internal const val ALL_STORAGE = "*"
 internal const val LOCAL_STORAGE = ""
 
-internal data class GallerySource(val root: String, val title: String, val included: Boolean)
+internal data class GallerySource(val root: String, val title: String, val included: Boolean, val folder: String? = null)
 
 internal fun mediaKey(value: String): String = Base64.encodeToString(
     MessageDigest.getInstance("SHA-256").digest(value.toByteArray()),
     Base64.NO_WRAP or Base64.NO_PADDING or Base64.URL_SAFE
 )
 
-/** Only completed scans replace an index. Disk snapshots are read-only until revalidated. */
+/** Persist a folder for each location. Cached pages are read-only until revalidated. */
 internal class GalleryLibrary(context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("gallery-sources", Context.MODE_PRIVATE)
     private val enabled = MutableStateFlow(prefs.getStringSet("included", emptySet()).orEmpty().toSet())
     val included = enabled.asStateFlow()
+    private val selected = MutableStateFlow(prefs.all.mapNotNull { (key, value) ->
+        if (key.startsWith("folder-") && value is String) key.removePrefix("folder-") to value else null
+    }.toMap())
+    val folders = selected.asStateFlow()
+
+    fun folder(root: String) = selected.value[mediaKey(root)]
+
+    fun choose(root: String, path: String?) {
+        val key = mediaKey(root)
+        if (path == folder(root)) return
+        prefs.edit().putString("folder-$key", path).apply()
+        selected.value = if (path == null) selected.value - key else selected.value + (key to path)
+    }
+
     private val cache = File(context.cacheDir, "gallery-v1")
 
     private val writes = mutableMapOf<String, Int>()
@@ -73,64 +87,43 @@ internal class GalleryLibrary(context: Context, private val scope: CoroutineScop
         } finally { tmp.delete() }
     }
 
-    private fun trim(dir: File, valid: Set<String>? = null) {
+    private fun trim(dir: File) {
         var bytes = 0L
         dir.listFiles()?.filter { it.extension == "jpg" }?.sortedByDescending { it.lastModified() }
             ?.forEach {
-                if (valid != null && it.name !in valid) it.delete()
-                else {
-                    bytes += it.length()
-                    if (bytes > 64L * 1024 * 1024) it.delete()
-                }
+                bytes += it.length()
+                if (bytes > 64L * 1024 * 1024) it.delete()
             }
     }
 
-    @Synchronized fun cached(root: String): List<FileItem> = runCatching {
+    // Each directory owns its own index, so a failed refresh can never show another folder.
+    private fun pageFile(root: String, folder: String, page: Int) =
+        AtomicFile(File(directory(root), mediaKey(folder) + "-$page.json"))
+
+    @Synchronized fun cached(root: String, page: Int = 0): List<FileItem> = runCatching {
         if (!isIncluded(root)) return emptyList()
-        val rows = JSONArray(AtomicFile(File(directory(root), "index")).readFully().toString(Charsets.UTF_8))
+        val folder = folder(root) ?: return emptyList()
+        val rows = JSONArray(pageFile(root, folder, page).readFully().toString(Charsets.UTF_8))
         List(rows.length()) { i ->
             val row = rows.getJSONArray(i)
             val name = row.getString(0)
             val path = row.getString(1)
-            require(path.connectedRoot() == root)
+            require(path.connectedRoot() == root && path.substringBeforeLast('/') == folder)
             FileItem(name, path, false, row.getLong(2), row.getLong(3),
                 name.substringAfterLast('.', "").lowercase(), row.getString(4),
                 canCreate = false, canRename = false, canDelete = false, canMove = false)
         }
     }.getOrDefault(emptyList())
 
-    suspend fun scan(root: String, volume: Volume): List<FileItem> {
-        val queue = ArrayDeque<String>()
-        val visited = mutableSetOf<String>()
-        val media = mutableListOf<FileItem>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-            currentCoroutineContext().ensureActive()
-            val path = queue.removeFirst()
-            val id = if (path.startsWith("saf://")) TreePath.identity(path).second else path
-            if (!visited.add(id)) continue
-            val entries = volume.children(path)
-            if (entries.any { it.name == ".nomedia" }) continue
-            for (file in entries) {
-                if (file.name.startsWith('.')) continue
-                if (file.isDirectory) queue.add(file.path)
-                else if (file.canPreviewImage || file.canPreviewVideo) media.add(file)
-            }
-        }
-        currentCoroutineContext().ensureActive()
-        if (isIncluded(root)) runCatching { save(root, media) }
-        return media
-    }
-
-    @Synchronized private fun save(root: String, media: List<FileItem>) {
-        if (!isIncluded(root)) return
+    @Synchronized fun savePage(root: String, folder: String, page: Int, media: List<FileItem>, last: Boolean) {
+        if (!isIncluded(root) || this.folder(root) != folder) return
         val dir = directory(root)
         dir.mkdirs()
         val rows = JSONArray()
         for (item in media) {
             rows.put(JSONArray().put(item.name).put(item.path).put(item.size).put(item.lastModified).put(item.mimeType))
         }
-        val index = AtomicFile(File(dir, "index"))
+        val index = pageFile(root, folder, page)
         val out = index.startWrite()
         try {
             out.write(rows.toString().toByteArray())
@@ -139,7 +132,14 @@ internal class GalleryLibrary(context: Context, private val scope: CoroutineScop
             index.failWrite(out)
             throw e
         }
-        val valid = media.mapTo(hashSetOf()) { preview(it).name }
-        trim(dir, valid)
+        if (last) {
+            // Only a completed listing can retire pages past the end of the folder.
+            val prefix = mediaKey(folder) + "-"
+            dir.listFiles()?.filter { it.extension == "json" }?.forEach {
+                val n = it.nameWithoutExtension.removePrefix(prefix).toIntOrNull()
+                if (n == null || n > page) it.delete()
+            }
+            AtomicFile(File(dir, "index")).delete() // 2.6 recursive index
+        }
     }
 }

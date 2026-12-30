@@ -10,6 +10,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -54,14 +57,17 @@ fun GalleryScreen(
     
     val sources by viewModel.gallerySources.collectAsState()
     val root = if (picker == null) galleryState.source else LOCAL_STORAGE
-    val requested = sources.filter { (root == ALL_STORAGE && it.included) || root == it.root }
-    LaunchedEffect(root, requested, galleryState.revision) {
-        if (root != ALL_STORAGE && root != LOCAL_STORAGE && requested.isEmpty()) {
-            viewModel.selectGallery(LOCAL_STORAGE)
-        } else viewModel.scanGallery(root, requested)
+    val requested = sources.filter { it.folder != null &&
+        ((root == ALL_STORAGE && it.included) || root == it.root) }
+    var choose by rememberSaveable { mutableStateOf(false) }
+    if (choose) GalleryStorageDialog(viewModel, sources, root, picker != null) { choose = false }
+    // A provider can update its display name asynchronously. Keep the active listing.
+    val locations = requested.map { it.root to it.folder }
+    LaunchedEffect(root, locations, galleryState.revision) {
+        viewModel.scanGallery(root, requested)
     }
 
-    var viewer by remember(root) { mutableStateOf<Pair<GalleryFolder, Int>?>(null) }
+    var viewer by remember(root, locations) { mutableStateOf<Pair<GalleryFolder, Int>?>(null) }
     var openWith by remember { mutableStateOf<FileItem?>(null) }
     val cached by viewModel.remote.ready.collectAsState()
     LaunchedEffect(cached) {
@@ -137,9 +143,13 @@ fun GalleryScreen(
             }
         }
 
-        if (picker == null) GalleryStorage(viewModel, galleryState, sources)
-        if (allowImages && allowVideos) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!galleryState.isSelectionMode) {
+                IconButton(onClick = { choose = true }) {
+                    Icon(Icons.Default.Storage, "Select gallery storage")
+                }
+            }
+            if (allowImages && allowVideos) {
                 // Share the existing tab row with the count instead of inserting a new header.
                 if (galleryState.isSelectionMode) {
                     IconButton(onClick = viewModel::clearGallerySelection) {
@@ -152,6 +162,7 @@ fun GalleryScreen(
                         maxLines = 1
                     )
                 }
+                val suffix = if (galleryState.nextPage != null) "+" else ""
                 TabRow(
                     selectedTabIndex = galleryState.selectedTab,
                     modifier = Modifier.weight(1f)
@@ -160,8 +171,8 @@ fun GalleryScreen(
                         selected = galleryState.selectedTab == 0,
                         onClick = { viewModel.setGalleryTab(0) },
                         text = {
-                            val label = if (galleryState.isSelectionMode) "Images"
-                                else "Images (${images.sumOf { it.items.size }})"
+                            val label = if (galleryState.isSelectionMode || requested.isEmpty()) "Images"
+                                else "Images (${images.sumOf { it.items.size }}$suffix)"
                             Text(label, maxLines = 1)
                         },
                         icon = { Icon(Icons.Filled.Image, null) }
@@ -170,19 +181,37 @@ fun GalleryScreen(
                         selected = galleryState.selectedTab == 1,
                         onClick = { viewModel.setGalleryTab(1) },
                         text = {
-                            val label = if (galleryState.isSelectionMode) "Videos"
-                                else "Videos (${videos.sumOf { it.items.size }})"
+                            val label = if (galleryState.isSelectionMode || requested.isEmpty()) "Videos"
+                                else "Videos (${videos.sumOf { it.items.size }}$suffix)"
                             Text(label, maxLines = 1)
                         },
                         icon = { Icon(Icons.Filled.VideoLibrary, null) }
                     )
                 }
+            } else Spacer(Modifier.weight(1f))
+            if (!galleryState.isSelectionMode) {
+                IconButton(onClick = viewModel::loadGallery,
+                    enabled = requested.isNotEmpty() && !galleryState.isLoading) {
+                    Icon(Icons.Default.Refresh, "Refresh gallery")
+                }
             }
         }
+        GalleryOffline(viewModel, galleryState)
 
         // Content
-        Box(modifier = Modifier.weight(1f)) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
+                requested.isEmpty() -> {
+                    Column(Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.FolderOpen, null, Modifier.size(56.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(16.dp))
+                        Text("Choose a folder for Gallery", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = { choose = true }) { Text("Choose folder") }
+                    }
+                }
                 galleryState.isLoading && folders.isEmpty() -> {
                     Column(
                         modifier = Modifier
@@ -192,7 +221,25 @@ fun GalleryScreen(
                     ) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(16.dp))
-                        Text("Scanning for media...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Loading folder…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                folders.isEmpty() && galleryState.nextPage != null -> {
+                    // A mixed directory may start with many pages of the other type. Search
+                    // further only when asked, and pause again at the first matching page.
+                    var finding by remember(root, locations, showVideos) { mutableStateOf(false) }
+                    val more = galleryState.nextPage
+                    LaunchedEffect(finding, more) { if (finding) more?.invoke() }
+                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (finding) {
+                            CircularProgressIndicator()
+                            TextButton(onClick = { finding = false }) { Text("Stop") }
+                        } else {
+                            Text(if (showVideos) "No videos loaded yet" else "No images loaded yet")
+                            Button(onClick = { finding = true }) {
+                                Text(if (showVideos) "Find videos" else "Find images")
+                            }
+                        }
                     }
                 }
                 folders.isEmpty() && galleryState.offline.isNotEmpty() -> {
@@ -202,23 +249,25 @@ fun GalleryScreen(
                     if (showVideos) EmptyState("No videos found", Icons.Filled.VideoLibrary)
                     else EmptyState("No images found", Icons.Filled.Image)
                 }
-                else -> FolderList(
-                    folders = folders,
-                    remote = viewModel.remote,
-                    online = galleryState.online,
-                    selectedItems = galleryState.selectedItems,
-
-                    onFolderToggle = { viewModel.toggleGalleryFolderExpanded(it) },
-                    onItemClick = { folder, item ->
-                        when {
-                            picker != null -> picker.select(item.path, item.mimeType)
-                            galleryState.isSelectionMode -> viewModel.toggleGalleryItemSelection(item.path)
-                            else -> openMedia(folder, item)
-                        }
-                    },
-                    onItemLongClick = { if (picker == null) viewModel.toggleGalleryItemSelection(it.path) },
-                    showPlayIcon = showVideos
-                )
+                else -> key(root, locations, showVideos) {
+                    FolderList(
+                        more = galleryState.nextPage,
+                        folders = folders,
+                        remote = viewModel.remote,
+                        online = galleryState.online,
+                        selectedItems = galleryState.selectedItems,
+                        onFolderToggle = { viewModel.toggleGalleryFolderExpanded(it) },
+                        onItemClick = { folder, item ->
+                            when {
+                                picker != null -> picker.select(item.path, item.mimeType)
+                                galleryState.isSelectionMode -> viewModel.toggleGalleryItemSelection(item.path)
+                                else -> openMedia(folder, item)
+                            }
+                        },
+                        onItemLongClick = { if (picker == null) viewModel.toggleGalleryItemSelection(it.path) },
+                        showPlayIcon = showVideos
+                    )
+                }
             }
             if (galleryState.isLoading && folders.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -267,6 +316,7 @@ private fun EmptyState(message: String, icon: androidx.compose.ui.graphics.vecto
 
 @Composable
 private fun FolderList(
+    more: (() -> Unit)?,
     remote: RemoteFiles,
     online: Set<String>,
     folders: List<GalleryFolder>,
@@ -277,7 +327,21 @@ private fun FolderList(
     showPlayIcon: Boolean
 ) {
     // One lazy grid keeps a large album from composing every thumbnail at once.
+    val grid = rememberLazyGridState()
+    val expanded = folders.any { it.isExpanded }
+    LaunchedEffect(grid, more, expanded) {
+        if (more == null || !expanded) return@LaunchedEffect
+        snapshotFlow {
+            val layout = grid.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            // A sparse page (for example one photo among 39 videos) must not
+            // automatically drain the whole directory while the user is at the top.
+            grid.canScrollBackward && last >= 0 && last >= layout.totalItemsCount - 9
+        }.first { it }
+        more()
+    }
     LazyVerticalGrid(
+        state = grid,
         columns = GridCells.Fixed(4),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(8.dp),
@@ -292,11 +356,18 @@ private fun FolderList(
                 MediaGridItem(
                     remote, item, item.path.connectedRoot() in online,
                     isSelected = item.path in selectedItems,
-
                     onClick = { onItemClick(folder, item) },
                     onLongClick = { onItemLongClick(item) },
                     showPlayIcon = showPlayIcon
                 )
+            }
+        }
+        if (more != null && expanded) {
+            item(key = "next-page", span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                    if (grid.canScrollBackward) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else TextButton(onClick = more) { Text("Load more") }
+                }
             }
         }
     }

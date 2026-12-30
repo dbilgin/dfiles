@@ -3,6 +3,9 @@ package com.dbilgin.dfiles.ui.viewmodel
 import android.app.Application
 import com.dbilgin.dfiles.data.storage.ConnectedFolders
 import com.dbilgin.dfiles.data.storage.GalleryLibrary
+import com.dbilgin.dfiles.data.storage.DocumentVolume
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import com.dbilgin.dfiles.data.storage.connectedRoot
 import com.dbilgin.dfiles.data.model.FileItem
 import com.dbilgin.dfiles.data.sftp.*
@@ -25,6 +28,33 @@ class RemoteFiles(application: Application, private val scope: CoroutineScope) {
         val profile = requireNotNull(store.server(path)) { "Server removed" }
         val auth = requireNotNull(store.credentials(profile)) { "Select this server again to sign in" }
         return sessions.open(profile, auth, allowLogin)
+    }
+
+    // The chooser only retains directories from the current level. A user can select a
+    // child directly without opening it and paying for a second listing of a large folder.
+    internal suspend fun galleryDirectories(path: String): List<FileItem> = withContext(Dispatchers.IO) {
+        val folders = mutableListOf<FileItem>()
+        fun add(item: FileItem) {
+            ensureActive()
+            if (item.isDirectory && !item.name.startsWith('.')) folders.add(item)
+        }
+        volume(path).use { storage ->
+            when (storage) {
+                Device -> Files.newDirectoryStream(File(path).toPath()).use { entries ->
+                    for (entry in entries) {
+                        ensureActive()
+                        if (entry.fileName.toString() != "Android" &&
+                            Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+                            add(FileItem.fromFile(entry.toFile()))
+                        }
+                    }
+                }
+                is SftpVolume -> storage.visitChildren(path, ::add)
+                is DocumentVolume -> storage.visitChildren(path, directoriesOnly = true, visit = ::add)
+                else -> error("Unsupported storage")
+            }
+        }
+        folders.sortedBy { it.name.lowercase() }
     }
 
     internal fun discardTest(id: String, credentials: Credentials) {

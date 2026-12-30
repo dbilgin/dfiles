@@ -54,14 +54,20 @@ internal class SftpVolume(
             attrs.mTime.toLong() * 1000, ext, FileMimeTypes.resolve(ext))
     }
 
-    override fun children(path: String): List<FileItem> {
+    override fun children(path: String): List<FileItem> = buildList {
+        visitChildren(path) { add(it) }
+    }
+
+    // JSch invokes this visitor as each SFTP READDIR reply arrives.
+    internal fun visitChildren(path: String, visit: (FileItem) -> Unit) {
         check(stat(path)?.isDirectory == true) { "Folder unavailable" }
-        return channel.ls(escaped(path)).mapNotNull { item ->
+        channel.ls(escaped(path)) { item ->
             val name = item.filename
-            if (name == "." || name == "..") return@mapNotNull null
-            checkName(name)
-            if (!item.attrs.isDir && !item.attrs.isReg) return@mapNotNull null
-            entry("$path/$name", item.attrs)
+            if (name != "." && name != ".." && (item.attrs.isDir || item.attrs.isReg)) {
+                checkName(name)
+                visit(entry("$path/$name", item.attrs))
+            }
+            ChannelSftp.LsEntrySelector.CONTINUE
         }
     }
 

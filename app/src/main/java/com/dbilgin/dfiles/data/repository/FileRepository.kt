@@ -10,8 +10,6 @@ import com.dbilgin.dfiles.data.model.SortOrder
 import com.dbilgin.dfiles.data.model.SortType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -337,34 +335,6 @@ class FileRepository(private val context: Context) {
             }
             if (recursive && file.isDirectory && !file.name.startsWith(".")) {
                 searchInDirectory(file, query, recursive, results)
-            }
-        }
-    }
-
-    suspend fun getAllMedia(): List<FileItem> = withContext(Dispatchers.IO) {
-        val media = mutableListOf<FileItem>()
-        val rootPath = Environment.getExternalStorageDirectory()
-        findMediaFiles(rootPath, media)
-        media
-    }
-
-    private suspend fun findMediaFiles(directory: File, results: MutableList<FileItem>) {
-        currentCoroutineContext().ensureActive()
-        // Skip hidden directories and Android data directories
-        if (directory.name.startsWith(".") || 
-            directory.name == "Android" ||
-            directory.absolutePath.contains("/Android/data")) {
-            return
-        }
-
-        directory.listFiles()?.forEach { file ->
-            if (file.isDirectory) {
-                findMediaFiles(file, results)
-            } else {
-                val item = FileItem.fromFile(file)
-                if (item.canPreviewImage || item.canPreviewVideo) {
-                    results.add(item)
-                }
             }
         }
     }
